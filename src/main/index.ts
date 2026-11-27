@@ -8,6 +8,7 @@ import { isBlockedPreviewRequest, previewGuestPreferences } from './preview-gues
 import { WorkspaceManager } from './workspace-manager'
 import type { WorkspaceTerminals } from './workspace-terminals'
 import { registerIpcHandlers, loadAppSettings, saveAppSettings } from './ipc-handlers'
+import { isAppWindowSender, restrictIpcToAppWindows } from './ipc-sender-guard'
 import { recordMidTurnSync } from './ipc/shutdown-turns-handlers'
 import type { TurnTracker } from './turn-tracker'
 import type { RelaySessionBridge } from './relay/relay-bridge'
@@ -522,6 +523,18 @@ app.whenReady().then(async () => {
 
   // Before the menu, window, and tray exist, so they are built in the saved language.
   applyLanguageSetting(settings.language)
+
+  // Before any handler is registered: every channel then refuses a `<webview>`
+  // guest or a guest-partition contents, so a preview pane rendered inside this
+  // process cannot reach a privileged channel. The per-handler
+  // `assertTrustedSender` calls stay as the narrower check they already are;
+  // this is the floor beneath them.
+  restrictIpcToAppWindows(ipcMain, (sender) =>
+    isAppWindowSender(sender, {
+      appWindowContents: () => [mainWindow?.webContents],
+      guestSessions: PREVIEW_PARTITIONS.map((partition) => session.fromPartition(partition)),
+    }),
+  )
 
   // Register IPC handlers before creating windows. The window getter is a
   // lazy closure — mainWindow is created later and the notification wiring

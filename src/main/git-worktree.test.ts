@@ -8,6 +8,7 @@ import {
   describeGitFailure,
   GIT_FATAL_EXIT_CODE,
   GitCommandError,
+  gitProcessEnv,
   isMissingRepositoryError,
   parseGitWorktrees,
   runGit,
@@ -114,4 +115,30 @@ test('worktree names are deterministic and isolated by workspace id', () => {
   )
   const target = worktreeTargetPath('/tmp/gui/worktrees', '/repo/My App', 'ws-123-abc')
   assert.match(target.replaceAll('\\', '/'), /\/tmp\/gui\/worktrees\/my-app\/my-app-ws-123-abc$/)
+})
+
+test('every git child gets an English message locale, and keeps the caller overrides', () => {
+  const env = gitProcessEnv({ PATH: '/usr/bin', LC_ALL: 'de_DE.UTF-8' })
+  // LANGUAGE outranks LC_ALL and LANG in Git's catalog lookup, so a German
+  // locale no longer replaces "not a git repository".
+  assert.equal(env.LANGUAGE, 'C')
+  assert.equal(env.LC_ALL, 'de_DE.UTF-8')
+  assert.equal(env.PATH, '/usr/bin')
+})
+
+// A translated Git would break the not-a-repo classification, so the wording
+// this module matches is asserted against real Git output, not a fixture.
+test('a plain folder fails with the wording isMissingRepositoryError recognizes', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pi-git-locale-'))
+  try {
+    const err = await runGit(['rev-parse', '--git-dir'], dir).then(
+      () => null,
+      (failure: unknown) => failure
+    )
+    assert.ok(err instanceof GitCommandError, 'rev-parse must fail outside a repository')
+    assert.equal(err.exitCode, GIT_FATAL_EXIT_CODE)
+    assert.equal(isMissingRepositoryError(err), true)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

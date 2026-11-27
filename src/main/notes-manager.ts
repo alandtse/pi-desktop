@@ -1,8 +1,9 @@
-import { readFile, writeFile, mkdir } from 'fs/promises'
+import { readFile, mkdir } from 'fs/promises'
 import { join } from 'path'
 import { existsSync } from 'fs'
 import { randomUUID } from 'crypto'
 import { getGuiDataPath } from './app-data-paths'
+import { writeJsonFileAtomic } from './atomic-file-write'
 import type { Note, NoteInput, NoteUpdate, NoteScope } from '../shared/ipc-contracts'
 import { t } from '../shared/i18n'
 
@@ -175,7 +176,7 @@ export class NotesManager {
         await mkdir(dir, { recursive: true })
       }
       const store: NotesFile = { notes: this.cache }
-      await writeFile(this.notesPath, JSON.stringify(store, null, 2), 'utf-8')
+      await writeJsonFileAtomic(this.notesPath, store)
     } catch (err) {
       console.error('Failed to save notes:', err)
     }

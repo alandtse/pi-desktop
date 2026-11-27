@@ -1,8 +1,9 @@
-import { readFile, writeFile, mkdir } from 'fs/promises'
+import { readFile, mkdir } from 'fs/promises'
 import { join } from 'path'
 import { existsSync } from 'fs'
 import { deriveAutoTag } from './auto-tag'
 import { getGuiDataPath } from './app-data-paths'
+import { writeJsonFileAtomic } from './atomic-file-write'
 
 /**
  * Session tags store.
@@ -218,7 +219,7 @@ export class SessionTagManager {
         tags: this.autoTags,
         processed: [...this.autoProcessed],
       }
-      await writeFile(this.autoTagsPath, JSON.stringify(store, null, 2), 'utf-8')
+      await writeJsonFileAtomic(this.autoTagsPath, store)
     } catch (err) {
       console.error('Failed to save session auto-tags:', err)
     }
@@ -245,7 +246,7 @@ export class SessionTagManager {
       if (!existsSync(dir)) {
         await mkdir(dir, { recursive: true })
       }
-      await writeFile(this.tagsPath, JSON.stringify(this.cache, null, 2), 'utf-8')
+      await writeJsonFileAtomic(this.tagsPath, this.cache)
     } catch (err) {
       console.error('Failed to save session tags:', err)
     }

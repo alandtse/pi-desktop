@@ -1,7 +1,8 @@
-import { readFile, writeFile, mkdir } from 'fs/promises'
+import { readFile, mkdir } from 'fs/promises'
 import { join } from 'path'
 import { existsSync } from 'fs'
 import { getGuiDataPath } from './app-data-paths'
+import { writeJsonFileAtomic } from './atomic-file-write'
 
 /**
  * Archived-session registry.
@@ -87,7 +88,7 @@ export class ArchivedSessionsManager {
       if (!existsSync(dir)) {
         await mkdir(dir, { recursive: true })
       }
-      await writeFile(this.path, JSON.stringify(this.cache, null, 2), 'utf-8')
+      await writeJsonFileAtomic(this.path, this.cache)
     } catch (err) {
       console.error('Failed to save archived sessions:', err)
     }

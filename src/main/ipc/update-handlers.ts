@@ -4,15 +4,42 @@ import { IPC_CHANNELS } from '../../shared/ipc-contracts'
 import { isNewerVersion } from '../../shared/version-compare'
 import { appLog } from '../app-log'
 
-const UPDATE_REPO = 'FaqFirebase/pi-desktop'
+/**
+ * The repository whose releases this build can actually install.
+ *
+ * Deliberately not `FaqFirebase/pi-desktop`. This fork carries work upstream
+ * does not have (package updates and their progress panel, the Mission Control
+ * inbox, installer checksums, the relay mesh, the restart fixes), so taking
+ * upstream's asset replaces the app with a build that lacks all of it. The
+ * check therefore reads only releases published from this fork and reports
+ * nothing while it has none — which is the honest answer, not an error.
+ */
+const UPDATE_REPO = 'alandtse/pi-desktop'
 const UPDATE_CHECK_TIMEOUT_MS = 8000
 
-interface GithubRelease {
+export interface GithubRelease {
   tag_name: string
   html_url: string
   name: string | null
   draft: boolean
   prerelease: boolean
+}
+
+/**
+ * The highest published release, ignoring drafts. The API returns them
+ * newest-first, but a backport can publish a lower version later, so the
+ * newest by date is not necessarily the newest by version.
+ */
+export function latestPublishedRelease(
+  releases: readonly GithubRelease[],
+): GithubRelease | null {
+  const published = releases.filter((r) => !r.draft)
+  if (published.length === 0) return null
+  let latest = published[0]
+  for (const r of published) {
+    if (isNewerVersion(r.tag_name.replace(/^v/, ''), latest.tag_name.replace(/^v/, ''))) latest = r
+  }
+  return latest
 }
 
 /** Check GitHub releases (including prereleases) for a version newer than this build. */
@@ -31,14 +58,8 @@ async function checkForUpdate(): Promise<UpdateCheckResult> {
     if (!res.ok) return noUpdate
 
     const releases = (await res.json()) as GithubRelease[]
-    const published = releases.filter((r) => !r.draft)
-    if (published.length === 0) return noUpdate
-
-    // Pick the highest version among published releases (not just newest by date).
-    let latest = published[0]
-    for (const r of published) {
-      if (isNewerVersion(r.tag_name.replace(/^v/, ''), latest.tag_name.replace(/^v/, ''))) latest = r
-    }
+    const latest = latestPublishedRelease(releases)
+    if (!latest) return noUpdate
 
     const latestVersion = latest.tag_name.replace(/^v/, '')
     return {
