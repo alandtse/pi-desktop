@@ -224,3 +224,51 @@ test('a tool result whose payload is not a record carries no snapshot', () => {
   const parsed = parseAgentMessage({ role: 'toolResult', content: [{ type: 'text', text: 'ok' }], details: 'done' })
   assert.equal(parsed?.toolDetails, undefined)
 })
+
+// ---- leaked model tool-call syntax -----------------------------------------
+// DeepSeek writes its call wrapper into the text channel, using U+FF5C
+// FULLWIDTH VERTICAL LINE rather than an ASCII bar. Reproduced from a real
+// session: ./--C--Users-Alan--/2026-10-17T04-22-13-249Z_01a14818-9601-70ae-8e63-1d71ccd39367.jsonl
+
+const LEAK_BAR = '\uFF5C'
+const LEAK_OPEN = '<' + LEAK_BAR + 'DSML' + LEAK_BAR + ' '
+const LEAK_CLOSE = '</' + LEAK_BAR + 'DSML' + LEAK_BAR + ' '
+
+test('an opening wrapper tag is stripped and the prose beside it is kept', () => {
+  const parsed = parseAgentMessage({
+    role: 'assistant',
+    provider: 'ollama-cloud',
+    model: 'deepseek-v4.1-flash:1017',
+    content: [
+      {
+        type: 'text',
+        text: '\n' + LEAK_OPEN + 'parameter name="content" string="true">Creating one naming function both surfaces use.',
+      },
+      { type: 'toolCall', id: 'call-1', name: 'write', arguments: { path: 'src/x.ts' } },
+    ],
+    timestamp: 1793300000000,
+  })
+  assert.equal(parsed?.content, 'Creating one naming function both surfaces use.')
+  assert.equal(parsed?.toolCalls?.length, 1, 'the structured call is untouched')
+})
+
+test('a message that is only closing wrapper tags is dropped, not blanked', () => {
+  const text = '\n' + LEAK_CLOSE + 'invoke>\n' + LEAK_CLOSE + 'calls>'
+  const parsed = parseAgentMessage({
+    role: 'assistant',
+    provider: 'ollama-cloud',
+    content: [{ type: 'text', text }],
+    timestamp: 1793300000000,
+  })
+  assert.equal(parsed, null, 'wrapper scaffolding is not a message')
+})
+
+test('an ordinary assistant turn is unaffected by the sanitizer', () => {
+  const parsed = parseAgentMessage({
+    role: 'assistant',
+    provider: 'ollama-cloud',
+    content: [{ type: 'text', text: 'All three checks passed.' }],
+    timestamp: 1793300000000,
+  })
+  assert.equal(parsed?.content, 'All three checks passed.')
+})

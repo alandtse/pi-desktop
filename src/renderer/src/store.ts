@@ -19,6 +19,7 @@ import {
 import { promptHistoryFrom } from './prompt-history'
 import { moveProjectTab, projectTabs, readProjectTabOrder, rememberProjectTabOrder } from './utils/tab-navigation'
 import { parseAgentMessage, type DisplayAttachment, type DisplayMessage } from './message-parsing'
+import { stripLeakedToolSyntax } from './leaked-tool-syntax'
 import { relayEventsToDisplayMessages } from './relay-transcript'
 import { isStoppedAnswer } from '../../shared/stopped-answer'
 import { stripAnsi } from './utils/strip-ansi'
@@ -5173,16 +5174,18 @@ export const useAppStore = create<AppState & AppActions>((set, get) => ({
         const delta = typeof frame.delta === 'string' ? frame.delta : ''
         if (!delta) return
         // Streams into the same field the local path uses, so the chat needs no
-        // knowledge of which machine produced it.
+        // knowledge of which machine produced it. Sanitized as it accumulates
+        // because a leaked tool-call wrapper arrives mid-stream and would
+        // otherwise be painted until the turn ended.
         set((state) => ({
           isStreaming: true,
-          streamingContent: state.streamingContent + delta,
+          streamingContent: stripLeakedToolSyntax(state.streamingContent + delta),
         }))
         return
       }
 
       case 'agent_done': {
-        const text = get().streamingContent
+        const text = stripLeakedToolSyntax(get().streamingContent)
         if (text) {
           get().addMessage({ id: generateId(), role: 'assistant', content: text, timestamp: Date.now() })
         }
