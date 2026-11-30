@@ -2934,9 +2934,13 @@ test('a session file reported with different casing still hits its cache', {
   assert.equal(painted.length, 1, 'the cached transcript was found under the folded key')
 })
 
-test('a turn in a session drops its cached transcript', async () => {
-  // A cache that outlived a new turn would show a conversation missing its last
-  // answer when the tab was revisited, so a finished turn must drop it.
+test('a turn in a session keeps its transcript for painting, and still refetches', async () => {
+  // A cached entry that outlives a new turn must not be presented as current:
+  // the tab would show a conversation missing its last answer. Dropping it
+  // entirely was the old answer, and it made every session that had run a turn
+  // cold again — the common case, and the reason cycling tabs felt slow. The
+  // entry is now kept and marked stale: it paints at once, and the switch
+  // refetches because a stale entry never takes the skip-the-fetch shortcut.
   const workspace = {
     id: 'ws-cache-invalidate',
     name: 'Invalidate',
@@ -2962,20 +2966,29 @@ test('a turn in a session drops its cached transcript', async () => {
   await useAppStore.getState().reloadActiveSession({ refreshList: false })
   assert.ok(useAppStore.getState().messages.length > 0, 'the first load populated the cache')
 
-  // A finished assistant turn invalidates the copy taken above.
+  // A finished assistant turn marks the copy taken above as behind.
   useAppStore.getState().handlePiEvent({
     type: 'message_end',
     message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }], stopReason: 'stop' },
   } as unknown as PiRpcEvent)
 
-  // Revisit with the refresh held open: nothing may paint from the dropped entry.
+  // Revisit with the refetch held open: the last known conversation paints now,
+  // and the fetch that reconciles it is still in flight behind it.
   let releaseRefresh = () => {}
   getMessagesGate = () => new Promise<void>((resolve) => { releaseRefresh = resolve })
   useAppStore.setState({ messages: [] })
-  void useAppStore.getState().reloadActiveSession({ refreshList: false })
+  const revisiting = useAppStore.getState().reloadActiveSession({ refreshList: false })
   const painted = useAppStore.getState().messages
+  assert.deepEqual(
+    painted.map((message) => message.content),
+    ['hello'],
+    'the kept transcript must paint before the refetch answers',
+  )
+  // The transcript is marked loading rather than presented as settled, so the
+  // chat shows its progress while the authoritative answer is on the way.
+  assert.equal(useAppStore.getState().sessionLoading, true, 'a stale paint must not claim to be loaded')
   releaseRefresh()
-  assert.equal(painted.length, 0, 'the stale cached transcript was not reused')
+  await revisiting
 })
 
 test('a cached chat is on screen while its switch is still in flight', async () => {

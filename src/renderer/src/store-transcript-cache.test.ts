@@ -40,6 +40,9 @@ function gate(): { wait: Promise<void>; release: () => void } {
   return { wait, release }
 }
 
+/** What the engine says its session file is; the switch stub sets it. */
+let engineSessionFile: string | null = null
+
 let useAppStore: typeof import('./store')['useAppStore']
 let switchGate = gate()
 let messagesGate = gate()
@@ -72,9 +75,16 @@ before(async () => {
           },
           switch: async (path: string) => {
             await switchGate.wait
+            engineSessionFile = path
             return runtimeFor(path)
           },
-          getState: async () => ({ success: true, data: { messageCount: 1 } }),
+          // `sessionFile` matters: a turn-end event invalidates the cache entry
+          // named by sessionState.sessionFile, so a stub without it silently
+          // made every cache-invalidation test a no-op.
+          getState: async () => ({
+            success: true,
+            data: { messageCount: 1, sessionFile: engineSessionFile },
+          }),
           getStats: async () => ({ success: true, data: null }),
           getMessages: async () => {
             await messagesGate.wait
@@ -136,6 +146,7 @@ beforeEach(async () => {
   lookupGate = gate()
   lookupGate.release()
   remoteRows = []
+  engineSessionFile = null
   useAppStore.setState({
     activeWorkspace: WORKSPACE,
     workspaces: [WORKSPACE, OTHER_WORKSPACE],
@@ -316,4 +327,39 @@ test('a cache miss does not blank a transcript already on screen', async () => {
   switchGate.release()
   await switching
   assert.ok(before.length > 0)
+})
+
+/**
+ * A session that has run a turn is the common case, and it used to be the cold
+ * one: `message_end` deleted the cache entry, so cycling back refetched a
+ * conversation the renderer already held. The entry is now kept and marked
+ * stale — it paints at once and the switch refetches to reconcile.
+ */
+test('a turn in a session keeps its transcript, so cycling back paints before the refetch', async () => {
+  await warm(SESSION, 'first')
+  assert.deepEqual(
+    useAppStore.getState().messages.map((message) => message.content),
+    ['from engine'],
+  )
+
+  // End a turn in the session on screen, the way the event stream does.
+  useAppStore.getState().handlePiEvent({
+    type: 'message_end',
+    message: { role: 'assistant', content: [{ type: 'text', text: 'second' }] },
+  } as never)
+
+  // Leave for the other workspace, then come back. Hold the engine's answer so
+  // only a cache paint can fill the chat in that window.
+  useAppStore.setState({ activeWorkspace: OTHER_WORKSPACE, messages: [] })
+  messagesGate = gate()
+  const back = useAppStore.getState().switchSession(SESSION, WORKSPACE.path)
+  await new Promise((resolve) => setTimeout(resolve, 80))
+
+  assert.ok(
+    useAppStore.getState().messages.length > 0,
+    'the kept transcript must paint the chat before the refetch answers',
+  )
+  messagesGate.release()
+  await back
+  await settle()
 })

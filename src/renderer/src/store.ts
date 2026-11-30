@@ -994,6 +994,17 @@ interface CachedTranscript {
   total: number
   /** Rough retained size, so the budget above can be enforced on insert. */
   chars: number
+  /**
+   * A turn ran in this session after the entry was filled.
+   *
+   * The entry is still worth painting -- it is the conversation the user left,
+   * and painting it is instant where refetching is a 10 MB round trip behind a
+   * spinner. It just can no longer be trusted as current, so the switch path
+   * repaints it and then refetches to reconcile, instead of taking the
+   * skip-the-fetch shortcut. Deleting the entry instead (what this used to do)
+   * made every session that had run a turn cold again, which is most of them.
+   */
+  stale?: boolean
 }
 const transcriptCache = new Map<string, CachedTranscript>()
 // Session files are compared through the same folding the rest of the app uses,
@@ -1039,6 +1050,19 @@ function cacheTranscript(sessionPath: string, entry: CachedTranscript): void {
 
 function invalidateSessionTranscript(sessionPath: string | null | undefined): void {
   if (sessionPath) transcriptCache.delete(transcriptKey(sessionPath))
+}
+
+/**
+ * Keep a session's transcript for painting, but stop trusting it as current.
+ *
+ * Called when a turn ends in that session: the entry still shows the
+ * conversation as of the last paint, which is what makes cycling back instant,
+ * and the switch path refetches because `stale` rules out the shortcut.
+ */
+function markTranscriptStale(sessionPath: string | null | undefined): void {
+  if (!sessionPath) return
+  const entry = transcriptCache.get(transcriptKey(sessionPath))
+  if (entry) entry.stale = true
 }
 
 /**
@@ -2901,6 +2925,7 @@ export const useAppStore = create<AppState & AppActions>((set, get) => ({
     // through to the fetch, which stays the correctness path.
     let cacheIsCurrent = false
     if (cachedIsLocal && cached && cached.messages.length > 0 && !get().isStreaming &&
+        !cached.stale &&
         typeof cached.total === 'number' && cached.total > 0) {
       try {
         const probe = await window.piDesktop.session.getState() as
@@ -3780,10 +3805,12 @@ export const useAppStore = create<AppState & AppActions>((set, get) => ({
         // Tool results and user echoes do not finish the assistant stream.
         // In particular, other tools may still be executing in parallel.
         if (endedMessage?.role !== 'assistant') break
-        // The transcript just changed, so the cached copy of THIS session is
-        // behind. Dropped here rather than on switch so a tab cycled back to
-        // refetches instead of showing a conversation missing its last turn.
-        invalidateSessionTranscript(get().sessionState?.sessionFile)
+        // The transcript just changed, so the cached copy of THIS session can
+        // no longer be trusted as current. It is kept rather than dropped: it
+        // still paints instantly when the user cycles back, and the switch path
+        // sees `stale` and refetches to reconcile. Dropping it here made every
+        // session that had run a turn refetch from cold on the next switch.
+        markTranscriptStale(get().sessionState?.sessionFile)
         handleTurnComplete(set, endedMessage, false)
         // turn_end re-delivers the same message, so errors surface only here.
         const turnError = turnErrorText(endedMessage)
