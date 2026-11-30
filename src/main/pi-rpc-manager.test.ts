@@ -100,7 +100,7 @@ test('remembered reasoning never overrides a resumed or forked session', () => {
   }
 })
 
-test('a resumed session starts with its own model, not the app default', () => {
+test('the remembered model never overrides a resumed or forked session', () => {
   // Pi restores a resuming session's model from its last model_change entry, but
   // only when --model is absent. Passing the app's remembered default overrode
   // that, so picking a model in one chat retuned every other chat on next start.
@@ -108,15 +108,26 @@ test('a resumed session starts with its own model, not the app default', () => {
     { sessionPath: '/sessions/existing.jsonl' },
     { forkSessionPath: '/sessions/parent.jsonl' },
     { continueSession: true },
+    // --no-session outranks --continue: nothing to inherit, so it is a fresh start.
+    { continueSession: true, noSession: false },
   ]) {
     const args = buildPiArgs({ provider: 'ollama-cloud', model: 'deepseek-v4.1-flash', ...binding })
     assert.equal(args.includes('--model'), false, `model must not be forced: ${JSON.stringify(binding)}`)
     assert.equal(args.includes('--provider'), false, `provider must not be forced: ${JSON.stringify(binding)}`)
   }
+
   // A new session still gets both, which is what makes the default meaningful.
   const fresh = buildPiArgs({ provider: 'ollama-cloud', model: 'deepseek-v4.1-flash' })
   assert.ok(fresh.includes('--model'))
   assert.ok(fresh.includes('--provider'))
+
+  // A no-session start that also asks to continue has no stored session to
+  // inherit from, so it is fresh and the picked model applies.
+  const noSession = buildPiArgs({
+    provider: 'ollama-cloud', model: 'deepseek-v4.1-flash', continueSession: true, noSession: true,
+  })
+  assert.ok(noSession.includes('--model'))
+  assert.ok(noSession.includes('--provider'))
 })
 
 test('explicit thinking arguments override the saved preference', () => {

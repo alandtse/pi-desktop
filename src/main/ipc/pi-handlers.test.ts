@@ -78,8 +78,10 @@ test('a session restart keeps the model chosen in the GUI', async () => {
     // model history must not be overridden by global defaults.
     await handlers.get(IPC_CHANNELS.PI_RESTART)!(null, { continueSession: false })
 
-    // without the saved defaults the engine runs its own model, which may be unusable
-    const args = buildPiArgs(restarts[0])
+    // A session with no file yet restarts as a new one (see startSessionRuntime).
+    // Without the saved defaults the engine runs its own model, which may be
+    // one the user cannot use.
+    const args = buildPiArgs({ ...restarts[0], continueSession: false })
     assert.equal(args[args.indexOf('--provider') + 1], 'chosen-provider')
     assert.equal(args[args.indexOf('--model') + 1], 'chosen-model')
   })

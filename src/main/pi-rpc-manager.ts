@@ -566,20 +566,24 @@ export function buildPiArgs(options: PiStartOptions): string[] {
   // app's default here overrode that, so switching model in one chat silently
   // retuned every other chat the next time it started: the picker read the
   // per-session value while the startup argument came from the global default.
-  const resumesExistingSession = Boolean(options.sessionPath || options.forkSessionPath || options.continueSession)
+  //
+  // `--no-session` outranks `--continue`: with both, there is no stored session
+  // to inherit from, so the start is fresh and takes the picked model.
+  const opensExistingSession = Boolean(
+    options.sessionPath || options.forkSessionPath || (options.continueSession && !options.noSession)
+  )
 
-  if (options.provider && !resumesExistingSession) {
+  if (options.provider && !opensExistingSession) {
     args.push(PROVIDER_FLAG, options.provider)
   }
 
-  if (options.model && !resumesExistingSession) {
+  if (options.model && !opensExistingSession) {
     args.push(MODEL_FLAG, options.model)
   }
 
   if (
     options.defaultThinkingLevel &&
-    !options.sessionPath && !options.forkSessionPath &&
-    !(options.continueSession && !options.noSession) &&
+    !opensExistingSession &&
     !options.args?.some((arg) => arg === '--thinking' || arg.startsWith('--thinking='))
   ) {
     args.push('--thinking', options.defaultThinkingLevel)
