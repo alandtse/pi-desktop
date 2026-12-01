@@ -104,6 +104,7 @@ src/
 │   ├── agent-resources.ts        # Path of a file shipped in resources/ (an agent extension), dev and packaged
 │   ├── latest-project-session.ts # Per-engine session directories of a project; its latest session
 │   ├── streaming-text-tracker.ts # Offsets of streamed text, so a view that returns mid-message stays in sync
+│   ├── line-stream.ts            # LineStream (linear-time line reassembly from pipe chunks, shared by every reader) and BoundedTextBuffer
 │   ├── session-trash.ts          # Deleted sessions go to the desktop trash (trash-cli, then gio)
 │   ├── path-authorization.ts     # Path containment checks (attachment/session IPC)
 │   ├── renderer-origin.ts        # Trusted-renderer URL check (navigation + IPC sender)
@@ -616,6 +617,7 @@ Communication is JSONL over stdin/stdout:
 - Events stream from stdout (one JSON object per line)
 - Requests and responses are correlated by the `id` field
 - Extension UI protocol for interactive dialogs
+- Reading that stream goes through `LineStream` (`src/main/line-stream.ts`), not a growing string: a `get_messages` response is ONE line carrying the whole conversation (~10 MB), so appending per chunk was quadratic in its length — 1–2 s of main-process time at the 8–16 KB chunks Windows pipes deliver, which the user sees as a frozen window on a session switch. Every pipe reader in the app (Pi/OMP stdout, council consultants, package-update CLI, commit-message run) shares the class so the behaviour cannot diverge; each keeps its own policy on top (`presentCliLine` for `\r` progress redraws and ANSI, `isAgentEnd` for the commit run).
 
 ## Versioning
 

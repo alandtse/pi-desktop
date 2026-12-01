@@ -4,6 +4,7 @@ import { promisify } from 'util'
 import type { AgentEngineKind } from '../../shared/ipc-contracts'
 import { buildPiInvocation, buildPiRunEnv, getPiCli, getPiCliForEngine } from '../pi-rpc-manager'
 import { describePiStartFailure } from '../pi-binary-resolution'
+import { LineStream } from '../line-stream'
 import { t } from '../../shared/i18n'
 
 const execFileAsync = promisify(execFile)
@@ -36,19 +37,17 @@ export function stripAnsi(text: string): string {
   return text.replace(ANSI_PATTERN, '')
 }
 
-/** Split complete lines out of a growing buffer, keeping the trailing partial. */
-export function takeLines(pending: string, chunk: string): { lines: string[]; rest: string } {
-  const parts = (pending + chunk).split('\n')
-  const rest = parts.pop() ?? ''
-  const lines: string[] = []
-  for (const part of parts) {
-    // A progress bar redraws with \r on one line; keep only the final state
-    // rather than the accumulated garbage before it.
-    const lastSegment = part.slice(Math.max(0, part.lastIndexOf('\r') + 1))
-    const line = stripAnsi(lastSegment).trimEnd().slice(0, MAX_STREAMED_LINE_CHARS)
-    if (line.length > 0 && line !== lines[lines.length - 1]) lines.push(line)
-  }
-  return { lines, rest }
+/**
+ * Turn a CLI's raw line into the line worth showing.
+ *
+ * Kept separate from the splitting (which every stream in the app shares through
+ * `LineStream`) because this policy is specific to a package-manager CLI's
+ * output: a progress bar redraws with `\r` on one line, colours arrive as ANSI,
+ * and a single line can be a whole npm manifest.
+ */
+export function presentCliLine(raw: string): string {
+  const lastSegment = raw.slice(Math.max(0, raw.lastIndexOf('\r') + 1))
+  return stripAnsi(lastSegment).trimEnd().slice(0, MAX_STREAMED_LINE_CHARS)
 }
 
 /** Long enough for a real CLI message, short enough not to flood IPC. */
@@ -143,7 +142,9 @@ function runStreaming(
 ): Promise<PiCliResult> {
   return new Promise<PiCliResult>((resolve) => {
     let output = ''
-    let pending = ''
+    const lineStream = new LineStream()
+    // Remembered so a `\r` redraw that repeats the previous line is shown once.
+    let lastEmitted = ''
     let settled = false
     const child = spawn(invocation.file, invocation.args, {
       cwd,
@@ -166,9 +167,12 @@ function runStreaming(
         output += chunk
         return
       }
-      const { lines, rest } = takeLines(pending, chunk)
-      pending = rest
-      for (const line of lines) {
+      for (const raw of lineStream.push(chunk)) {
+        const line = presentCliLine(raw)
+        // A progress redraw can repeat the previous line; showing it twice
+        // tells the user nothing.
+        if (line.length === 0 || line === lastEmitted) continue
+        lastEmitted = line
         output += line + '\n'
         options.onLine(line)
       }
@@ -182,12 +186,13 @@ function runStreaming(
       options.signal?.removeEventListener('abort', onAbort)
       // A trailing partial line is still output (chalk-free CLIs may not end
       // with a newline); report it so the last message is never swallowed.
-      if (options.onLine && pending.trim().length > 0) {
-        const line = stripAnsi(pending).trimEnd()
+      const trailing = lineStream.pending.trim()
+      if (options.onLine && trailing.length > 0) {
+        const line = presentCliLine(lineStream.pending).trimEnd()
         output += line + '\n'
         if (line.length > 0) options.onLine(line)
-        pending = ''
       }
+      lineStream.reset()
       killChild(child)
       resolve(result)
     }
@@ -221,7 +226,8 @@ function runStreaming(
         finish({ success: false, output: output || t('errors.packages.updateCancelled') })
         return
       }
-      const tail = pending.trim().length > 0 ? stripAnsi(pending).trim() : ''
+      const tail = lineStream.pending.trim().length > 0 ? presentCliLine(lineStream.pending).trim() : ''
+      lineStream.reset()
       if (tail) output += tail
       if (code === 0) {
         finish({ success: true, output })

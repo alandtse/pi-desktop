@@ -16,6 +16,7 @@ import { detectAgents } from './agent-detection'
 import { escapeCmdSpawn } from './cmd-escape'
 import { describePiStartFailure, isCmdShim } from './pi-binary-resolution'
 import { buildPiInvocation, buildPiRunEnv, getPiCli, type PiCli } from './pi-rpc-manager'
+import { LineStream } from './line-stream'
 import { childProcessEnv } from './windows-exe-search'
 import { t } from '../shared/i18n'
 
@@ -229,7 +230,7 @@ export const defaultSpawnConsultant: SpawnConsultant = (id, prompt, cwd, timeout
     // --json. We parse each line into readable text — streaming live via onChunk
     // and accumulating the plan separately from activity/reasoning noise.
     const isClaude = id === 'claude'
-    let lineBuffer = ''
+    const lineStream = new LineStream()
     let planText = ''
     let claudeFinal: string | undefined
 
@@ -257,12 +258,7 @@ export const defaultSpawnConsultant: SpawnConsultant = (id, prompt, cwd, timeout
     }
 
     const consume = (text: string): void => {
-      lineBuffer += text
-      let nl: number
-      while ((nl = lineBuffer.indexOf('\n')) !== -1) {
-        applyLine(lineBuffer.slice(0, nl))
-        lineBuffer = lineBuffer.slice(nl + 1)
-      }
+      for (const line of lineStream.push(text)) applyLine(line)
     }
 
     const finish = (outcome: SpawnOutcome): void => {
@@ -286,7 +282,7 @@ export const defaultSpawnConsultant: SpawnConsultant = (id, prompt, cwd, timeout
     child.stderr?.on('data', (d: Buffer) => { stderr += errDecoder.write(d) })
     child.on('error', (err) => finish({ ok: false, output: stdout, error: err.message }))
     child.on('close', (code) => {
-      if (lineBuffer) applyLine(lineBuffer)
+      for (const line of lineStream.flush(outDecoder.end())) applyLine(line)
       if (code === 0) {
         // Prefer the parsed plan; fall back to raw stdout if parsing yielded nothing.
         const output = (claudeFinal ?? planText) || stdout

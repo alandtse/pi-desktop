@@ -24,7 +24,7 @@ import {
 } from './pi-binary-resolution'
 import { escapeCmdSpawn } from './cmd-escape'
 import { StreamingTextTracker } from './streaming-text-tracker'
-import { JsonlChunkAssembler } from './jsonl-chunk-assembler'
+import { BoundedTextBuffer, LineStream } from './line-stream'
 import { appLog } from './app-log'
 import { getGuiDataPath } from './app-data-paths'
 import { loadPiDotenv } from './pi-dotenv'
@@ -635,6 +635,14 @@ export function buildPiRunEnv(needsShell: boolean, base: NodeJS.ProcessEnv = pro
 }
 
 const MAX_PENDING_RESPONSES = 64
+
+/**
+ * How much engine stderr to keep for a failure report.
+ *
+ * Node's own default stream buffer for a child is 1 MB; a stack trace plus the
+ * lines above it fit far inside that. The point is a bound at all, not this one.
+ */
+const MAX_STDERR_CHARS = 64_000
 const RESPONSE_TIMEOUT_MS = 30_000
 
 /**
@@ -718,10 +726,17 @@ export class PiRpcManager extends EventEmitter {
    * chunk to a string is quadratic in its length — measured 1.0 s for a 10 MB
    * line at 16 KB chunks and 2.0 s at 8 KB, which is what Windows pipes deliver
    * — and it runs on the main process, the only thread that answers IPC. See
-   * jsonl-chunk-assembler.ts for the measurements and the replacement.
+   * line-stream.ts for the measurements; every pipe reader in the app shares it.
    */
-  private readonly stdoutLines = new JsonlChunkAssembler()
-  private stderrBuffer = ''
+  private readonly stdoutLines = new LineStream()
+  /**
+   * The engine's stderr, kept only to explain a failure.
+   *
+   * Bounded because a healthy engine may log there indefinitely, and an
+   * unbounded string grows for the process lifetime. The tail is what matters:
+   * a process says why it died last.
+   */
+  private readonly stderr = new BoundedTextBuffer(MAX_STDERR_CHARS)
   private pendingResponses = new Map<string, PendingResponse>()
   private nextRequestId = 1
   private decoder = new StringDecoder('utf8')
@@ -761,7 +776,7 @@ export class PiRpcManager extends EventEmitter {
       // 'error' state. Pi and its extensions (e.g. pi-ollama) log benign,
       // informational lines to stderr while running — surfacing those as an
       // error misleads the UI into showing healthy startup logs as ERROR.
-      error: this.status === 'error' ? (this.stderrBuffer || null) : null,
+      error: this.status === 'error' ? (this.stderr.toString() || null) : null,
       engine: this.getEngineKind(),
       // Written even when unset (as undefined) so spread-merges of successive
       // snapshots (e.g. SessionRuntimeInfo) cannot carry a stale phase along.
@@ -797,7 +812,7 @@ export class PiRpcManager extends EventEmitter {
   private async doStart(options: PiStartOptions): Promise<PiStatus> {
     this.kill()
     this.setStatus('starting')
-    this.stderrBuffer = ''
+    this.stderr.clear()
 
     // Pre-flight: if the binary we resolved doesn't exist, fail fast with a
     // clear message instead of letting spawn die with a cryptic ENOENT.
@@ -835,15 +850,16 @@ export class PiRpcManager extends EventEmitter {
       }
 
       // Terminal failure — surface a useful error. kill() reaps any hung
-      // process; it clears stdout but leaves stderrBuffer intact, so the
+      // process; it clears stdout but leaves the captured stderr intact, so the
       // captured reason survives.
-      const captured = this.stderrBuffer.trim()
+      const captured = this.stderr.toString().trim()
       this.kill()
       this.setStatus('error')
-      this.stderrBuffer =
+      this.stderr.set(
         outcome === 'timeout'
           ? this.describeStartupTimeout(captured)
-          : captured || t('errors.pi.crashedBeforeReady')
+          : captured || t('errors.pi.crashedBeforeReady'),
+      )
       return this.getStatus()
     }
 
@@ -857,7 +873,7 @@ export class PiRpcManager extends EventEmitter {
    * English.
    */
   private failPreflight(reason: string, englishReason: string): PiStatus {
-    this.stderrBuffer = reason
+    this.stderr.set(reason)
     this.setStatus('error')
     console.error('[Pi] Pre-flight failed:', englishReason)
     appLog.error('pi', 'Pre-flight failed', englishReason)
@@ -920,7 +936,7 @@ export class PiRpcManager extends EventEmitter {
       console.log('[Pi] Spawn argv     :', [invocation.file, ...invocation.args])
       proc = spawn(invocation.file, invocation.args, spawnOptions)
     } catch (err) {
-      this.stderrBuffer += (err instanceof Error ? err.message : String(err)) + '\n'
+      this.stderr.append(`${err instanceof Error ? err.message : String(err)}\n`)
       return Promise.resolve('crashed')
     }
     this.process = proc
@@ -974,7 +990,7 @@ export class PiRpcManager extends EventEmitter {
         console.error('[Pi] Spawn error:', err.message)
         appLog.error('pi', 'Spawn error', err)
         const spawnError = t('errors.pi.spawnError', { detail: err.message })
-        this.stderrBuffer += `${spawnError}\n`
+        this.stderr.append(`${spawnError}\n`)
         finish('crashed')
       })
 
@@ -990,9 +1006,9 @@ export class PiRpcManager extends EventEmitter {
         }
         // Exited before ready → a startup crash (doStart may retry once).
         if (code !== 0 && code !== null) {
-          const priorStderr = this.stderrBuffer || ''
+          const priorStderr = this.stderr.toString()
           const exitMessage = t('errors.pi.exitedBeforeReady', { code })
-          this.stderrBuffer = `${priorStderr}${exitMessage}`
+          this.stderr.set(`${priorStderr}${exitMessage}`)
         }
         finish('crashed')
       })
@@ -1154,7 +1170,7 @@ export class PiRpcManager extends EventEmitter {
     })
 
     this.process.stdout?.on('end', () => {
-      for (const line of this.stdoutLines.end(this.decoder.end())) {
+      for (const line of this.stdoutLines.flush(this.decoder.end())) {
         this.handleLine(line)
       }
     })
@@ -1162,7 +1178,7 @@ export class PiRpcManager extends EventEmitter {
     // stderr: capture for diagnostics
     this.process.stderr?.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf8')
-      this.stderrBuffer += text
+      this.stderr.append(text)
       this.emit('stderr', text)
       console.log('[Pi STDERR]:', text.slice(0, 200))
     })

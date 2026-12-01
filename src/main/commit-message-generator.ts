@@ -7,6 +7,7 @@ import { GIT_COMMIT_MESSAGE_CONFIG } from '../shared/default-settings'
 import { formatUntrustedBlock } from '../shared/untrusted-data'
 import { gitDiffPaths } from '../shared/git-diff'
 import { appLog } from './app-log'
+import { LineStream } from './line-stream'
 import { CommitMessageGenerationError } from './commit-message-service'
 import { buildPiInvocation, buildPiRunEnv, getPiCliForEngine, type PiRpcManager } from './pi-rpc-manager'
 
@@ -197,7 +198,7 @@ function runCommitMessageEngine(
 ): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     let output = ''
-    let pending = ''
+    const lineStream = new LineStream()
     let settled = false
     const child = spawn(file, args, {
       cwd: options.cwd,
@@ -233,9 +234,7 @@ function runCommitMessageEngine(
         finish(new CommitMessageGenerationError('generation-failed', 'output too large'))
         return
       }
-      const lines = (pending + chunk).split('\n')
-      pending = lines.pop() ?? ''
-      if (lines.some(isAgentEnd)) finish(null, output)
+      if (lineStream.push(chunk).some(isAgentEnd)) finish(null, output)
     })
     child.on('close', (code, closeSignal) => {
       if (code === 0) finish(null, output)
