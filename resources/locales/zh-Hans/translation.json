@@ -8,6 +8,11 @@
     "workingInAnotherWorkspace": "Pi 正在另一个工作区工作"
   },
   "app": {
+    "commitBanner": {
+      "behind_other": "此版本落后 {{branch}} <strong>{{count}} 个提交</strong>（构建自 {{shortCommit}}）。",
+      "dismissAriaLabel": "关闭版本落后提示",
+      "openButton": "查看"
+    },
     "dropFolder": {
       "description": "将该文件夹作为工作区打开（必要时会创建）",
       "title": "拖放文件夹以作为项目打开"
@@ -1314,6 +1319,18 @@
       "description": "代码编辑器 / 文件查看器的字体大小",
       "label": "代码编辑器字体大小"
     },
+    "commitUpdateBranch": {
+      "description": "构建应跟踪的分支，通常是 master。",
+      "label": "用于比较的分支"
+    },
+    "commitUpdateCheck": {
+      "description": "将此版本的构建提交与仓库进行比较，以便源码构建能发现自身已落后。源码构建的发布版本号不会变化，因此这是唯一能告知你的检查。",
+      "label": "检查此版本的提交"
+    },
+    "commitUpdateRepo": {
+      "description": "GitHub 上的 owner/name，必须包含此版本来自的提交。",
+      "label": "用于比较的仓库"
+    },
     "consensusMode": {
       "arbiterOption": "仲裁合并（快速）",
       "debateOption": "一轮辩论（较慢，约 2 倍成本）",
@@ -2215,6 +2232,7 @@
     "remoteSessionCount_other": "{{count}} 个会话",
     "removeWorkspaceAriaLabel": "移除 {{name}}",
     "sessions": "会话",
+    "sessionStopped": "没有运行中的 Pi 进程",
     "tools": "工具"
   }
 }

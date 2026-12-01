@@ -3,9 +3,29 @@ import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { readFileSync, copyFileSync, mkdirSync, existsSync } from 'fs'
+import { execFileSync } from 'child_process'
 import type { Plugin } from 'vite'
 
 const { version } = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf-8'))
+
+/**
+ * The commit this bundle was built from, baked into the main process.
+ *
+ * The version alone cannot tell a build from this repo apart from an older one:
+ * `0.2.2-alpha` names a release, while a locally built bundle that is 130
+ * commits ahead reports the same string. That made "am I desynced?" unanswerable
+ * from inside the app, so the commit travels with the build. Absent (empty
+ * string) when git is unavailable or the tree is not a checkout — the check then
+ * degrades to version comparison instead of claiming a desync it cannot prove.
+ */
+function buildCommitSha(): string {
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: __dirname, encoding: 'utf-8' }).trim()
+  } catch {
+    return ''
+  }
+}
+const COMMIT_SHA = buildCommitSha()
 
 // The voice engines (transformers.js and parakeet.js) run onnxruntime-web,
 // which loads its WebAssembly runtime by URL. Ship those files with the
@@ -90,6 +110,9 @@ function voiceWasmPlugin(): Plugin {
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
+    define: {
+      __BUILD_COMMIT__: JSON.stringify(COMMIT_SHA),
+    },
     build: {
       rollupOptions: {
         input: {

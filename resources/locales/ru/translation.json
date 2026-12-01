@@ -8,6 +8,14 @@
     "workingInAnotherWorkspace": "Pi работает в другом проекте"
   },
   "app": {
+    "commitBanner": {
+      "behind_one": "Эта сборка отстаёт от {{branch}} на <strong>{{count}} коммит</strong> (собрана из {{shortCommit}}).",
+      "behind_few": "",
+      "behind_many": "",
+      "behind_other": "Эта сборка отстаёт от {{branch}} на <strong>{{count}} коммитов</strong> (собрана из {{shortCommit}}).",
+      "dismissAriaLabel": "Скрыть уведомление об устаревшей сборке",
+      "openButton": "Открыть"
+    },
     "dropFolder": {
       "description": "Открывает папку как проект (при необходимости создаёт его)",
       "title": "Перетащите папку, чтобы открыть проект"
@@ -1401,6 +1409,18 @@
       "description": "Размер шрифта редактора кода и просмотра файлов",
       "label": "Размер шрифта кода"
     },
+    "commitUpdateBranch": {
+      "description": "Ветка, за которой должна следовать сборка, обычно master.",
+      "label": "Ветка для сравнения"
+    },
+    "commitUpdateCheck": {
+      "description": "Сравнивает коммит, из которого собрана эта сборка, с репозиторием, чтобы сборка из исходников замечала отставание. Номер версии у сборки из исходников не меняется, поэтому это единственная проверка, которая может об этом сообщить.",
+      "label": "Проверять коммит этой сборки"
+    },
+    "commitUpdateRepo": {
+      "description": "owner/name на GitHub. В нём должен быть коммит этой сборки.",
+      "label": "Репозиторий для сравнения"
+    },
     "consensusMode": {
       "arbiterOption": "Объединение арбитром (быстро)",
       "debateOption": "Один раунд обсуждения (медленнее, стоимость ~×2)",
@@ -2413,6 +2433,7 @@
     "remoteSessionCount_other": "{{count}} сеанса",
     "removeWorkspaceAriaLabel": "Убрать {{name}}",
     "sessions": "Сессии",
+    "sessionStopped": "Процесс Pi не запущен",
     "tools": "Инструменты"
   }
 }

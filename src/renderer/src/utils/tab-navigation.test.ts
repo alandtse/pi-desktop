@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { adjacentTabIndex, moveProjectTab, projectTabs } from './tab-navigation'
-import { isTabActive, machineDisplayName, remoteProjectTabs, sessionTabs } from './session-tabs'
+import { isTabActive, machineDisplayName, remoteProjectTabs, runtimeHasProcess, sessionTabs } from './session-tabs'
 import type { RemoteSessionRef } from '../../../shared/ipc-contracts'
 import type { SessionTab } from './session-tabs'
 import { commandDisplayName, filterCommands } from '../../../shared/pi-command'
@@ -265,6 +265,7 @@ test('a local chat is not active while a remote chat owns the view', () => {
     title: 'first',
     runtime: { runtimeId: 'rt-1' } as SessionTab['runtime'],
     ref: null,
+    live: true,
   }
   const remoteRow: SessionTab = {
     id: 'remote:peerA:room-1',
@@ -272,6 +273,7 @@ test('a local chat is not active while a remote chat owns the view', () => {
     title: 'remote chat',
     runtime: null,
     ref: { peer: 'peerA', roomId: 'room-1' } as RemoteSessionRef,
+    live: true,
   }
 
   // The runtime id is still populated from the local chat that was on screen
@@ -299,4 +301,53 @@ test('a self-pairing gets no machine tab, an ordinary pairing still does', () =>
   // Unknown identity must not drop anything: no guess is made about a pairing.
   const withoutOwnPeer = remoteProjectTabs(rows as never, {}, agents, null)
   assert.equal(withoutOwnPeer.length, 2)
+})
+
+test('a chat whose process stopped keeps its tab but sorts behind the live ones', () => {
+  // A tab is an open chat, not a process: closing the runtime must not close
+  // the chat, or switching back would need the sidebar again. It reads as
+  // secondary instead — dimmed, hollow dot, sorted after the chats that can
+  // answer immediately.
+  const runtimes = {
+    stopped: { ...runtime('stopped', 'project', '/stopped'), status: 'stopped' as const },
+    running: runtime('running', 'project', '/running'),
+    starting: { ...runtime('starting', 'project', '/starting'), status: 'starting' as const },
+    failed: { ...runtime('failed', 'project', '/failed'), status: 'error' as const },
+  }
+  const rows: SessionListItem[] = ['stopped', 'running', 'starting', 'failed'].map((name, index) => ({
+    path: `/${name}`, name, preview: null, sessionId: `s${index}`, lastModified: 0, messageCount: 0,
+    projectPath: '/p', projectName: 'p',
+  }))
+  const tabs = sessionTabs({ runtimes, workspaceId: 'project', sessionList: rows, newSessionFallback: 'New' })
+  // The live group keeps newest-first order; the idle group follows it.
+  assert.deepEqual(tabs.map((tab) => tab.id), ['starting', 'running', 'failed', 'stopped'])
+  assert.deepEqual(tabs.map((tab) => tab.live), [true, true, false, false])
+})
+
+test('a remote chat counts as live, and a session with no runtime is idle', () => {
+  // A remote chat's agent runs on the other machine, which this one cannot
+  // observe. It would be wrong to dim it as abandoned, so absence of a local
+  // runtime is not evidence of a dead chat.
+  const runtimes = {
+    stopped: { ...runtime('stopped', 'project', '/stopped'), status: 'stopped' as const },
+    running: runtime('running', 'project', '/running'),
+  }
+  const rows: SessionListItem[] = [{ path: '/running', name: 'Running', preview: null, sessionId: 's', lastModified: 0, messageCount: 0, projectPath: '/p', projectName: 'p' }]
+  const remote: SessionListItem[] = [remoteRow('room', '/Users/a', 'a', 'Remote chat')]
+  const tabs = sessionTabs({
+    runtimes, workspaceId: 'project', sessionList: rows, newSessionFallback: 'New',
+    remoteRows: [{ session: remote[0], ref: { peer: 'peer', roomId: 'room', hostname: 'mac' } }],
+  })
+  assert.deepEqual(tabs.map((tab) => tab.id), ['remote:peer:room', 'running', 'stopped'])
+  assert.deepEqual(tabs.map((tab) => tab.live), [true, true, false])
+})
+
+test('a runtime with no process is idle, whatever its activity says', () => {
+  // `activity` describes the last turn, and it outlives the process that ran
+  // it. Only the process status says whether something is there to answer.
+  assert.equal(runtimeHasProcess(null), false)
+  assert.equal(runtimeHasProcess({ ...runtime('r', 'w', '/p'), status: 'stopped', activity: 'working' }), false)
+  assert.equal(runtimeHasProcess({ ...runtime('r', 'w', '/p'), status: 'error', activity: 'completed' }), false)
+  assert.equal(runtimeHasProcess({ ...runtime('r', 'w', '/p'), status: 'running', activity: 'completed' }), true)
+  assert.equal(runtimeHasProcess({ ...runtime('r', 'w', '/p'), status: 'starting', activity: null }), true)
 })

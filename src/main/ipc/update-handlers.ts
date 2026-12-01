@@ -1,8 +1,11 @@
 import { ipcMain, app } from 'electron'
-import type { UpdateCheckResult } from '../../shared/ipc-contracts'
+import type { CommitCheckResult, UpdateCheckResult } from '../../shared/ipc-contracts'
 import { IPC_CHANNELS } from '../../shared/ipc-contracts'
 import { isNewerVersion } from '../../shared/version-compare'
 import { appLog } from '../app-log'
+import { BUILD_COMMIT, commitsBehind } from '../commit-desync'
+import { loadAppSettings } from './settings'
+import type { IpcContext } from './context'
 
 /**
  * The repository whose releases this build can actually install.
@@ -75,8 +78,89 @@ async function checkForUpdate(): Promise<UpdateCheckResult> {
   }
 }
 
-export function registerUpdateHandlers(): void {
+export function registerUpdateHandlers(ctx: IpcContext): void {
   ipcMain.handle(IPC_CHANNELS.UPDATE_CHECK, async (): Promise<UpdateCheckResult> => {
     return checkForUpdate()
   })
+
+  ipcMain.handle(IPC_CHANNELS.UPDATE_CHECK_COMMIT, async (): Promise<CommitCheckResult> => {
+    const settings = await loadAppSettings(ctx.workspaceManager)
+    return checkBuildCommit({
+      buildCommit: BUILD_COMMIT,
+      repo: settings.commitUpdateRepo,
+      branch: settings.commitUpdateBranch,
+    })
+  })
+}
+
+/** Shape of GitHub's compare endpoint as far as this check reads it. */
+export interface GithubComparison {
+  status?: string
+  behind_by?: number
+  base_commit?: { html_url?: string; sha?: string }
+}
+
+/**
+ * Compare the commit this build came from against the repo's current commit.
+ *
+ * The release check cannot answer this: a checkout built from source reports the
+ * version of the tag it descends from, so it says "up to date" while the binary
+ * is however many commits behind. Compare the commit instead, and report only the
+ * commits the repo has that the build does not — a build AHEAD of the branch is a
+ * local commit, which is a normal working checkout, not a desync.
+ */
+export async function checkBuildCommit(options: {
+  buildCommit: string
+  repo: string
+  branch: string
+  fetchImpl?: typeof fetch
+}): Promise<CommitCheckResult> {
+  const { buildCommit, repo, branch } = options
+  const fetchImpl = options.fetchImpl ?? fetch
+  const unknown: CommitCheckResult = {
+    buildCommit,
+    latestCommit: '',
+    behind: null,
+    branch,
+    repo,
+    url: '',
+  }
+
+  // A build with no commit cannot be compared. Say so instead of calling it
+  // current (which would hide the problem) or stale (which would invent one).
+  if (!buildCommit.trim()) {
+    return { ...unknown, error: 'This build carries no commit' }
+  }
+
+  try {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), UPDATE_CHECK_TIMEOUT_MS)
+    const res = await fetchImpl(
+      `https://api.github.com/repos/${repo}/compare/${branch}...${buildCommit}`,
+      {
+        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Pi-Desktop' },
+        signal: controller.signal,
+      },
+    )
+    clearTimeout(timer)
+    if (!res.ok) {
+      // 404 means the repo (or the build commit in it) is not visible to an
+      // anonymous request — a private fork, or a build from a rewritten history.
+      return { ...unknown, error: `GitHub returned ${res.status}` }
+    }
+
+    const comparison = (await res.json()) as GithubComparison
+    const behind = commitsBehind(buildCommit, comparison)
+    return {
+      buildCommit,
+      latestCommit: comparison.base_commit?.sha ?? '',
+      behind,
+      branch,
+      repo,
+      url: comparison.base_commit?.html_url ?? '',
+    }
+  } catch (err) {
+    appLog.warn('updates', 'Commit check failed', err)
+    return { ...unknown, error: err instanceof Error ? err.message : String(err) }
+  }
 }

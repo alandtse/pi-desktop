@@ -103,6 +103,7 @@ import type {
   NoteInput,
   NoteUpdate,
   UpdateCheckResult,
+  CommitCheckResult,
   PromptImage,
   CouncilArbiterRequest,
   PermissionRule,
@@ -635,6 +636,17 @@ interface AppState {
 
   // Update check (GitHub releases). Set when a newer version is available.
   updateInfo: UpdateCheckResult | null
+  /**
+   * Whether the binary on disk is behind the repo it was built from.
+   *
+   * Null until a check answers. Only meaningful for a source build: a release
+   * build is described by `updateInfo` instead, because its version moves when a
+   * release is published. `behind === null` means the check could not answer, and
+   * is kept distinct from 0 so an unknown never reads as "current".
+   */
+  commitInfo: CommitCheckResult | null
+  /** Dismissed the "your build is behind" banner for this result. */
+  commitDismissed: boolean
   updateDismissed: boolean
 
   // Cross-session lineage tree
@@ -896,6 +908,7 @@ interface AppActions {
   // Update check
   checkForUpdates: () => Promise<void>
   dismissUpdate: () => void
+  dismissCommitUpdate: () => void
 
   // Lineage
   loadLineage: () => Promise<void>
@@ -2055,6 +2068,8 @@ export const useAppStore = create<AppState & AppActions>((set, get) => ({
   modelPickerOpen: false,
   noteDraft: null,
   updateInfo: null,
+  commitInfo: null,
+  commitDismissed: false,
   updateDismissed: false,
 
   lineage: [],
@@ -5226,9 +5241,23 @@ export const useAppStore = create<AppState & AppActions>((set, get) => ({
     } catch {
       // Silent — update check is best-effort
     }
+    // A source build's version does not move when the repo does, so the release
+    // check above cannot see that it is behind. The commit check is the one that
+    // answers that question, and only runs when the user opted in.
+    if (!(get().settings?.commitUpdateCheck ?? false)) return
+    try {
+      const commit = await window.piDesktop.updates.checkCommit()
+      // A failed compare is not a desync: the banner says "you are N commits
+      // behind", which needs a number. An error stays in the log.
+      set({ commitInfo: commit, commitDismissed: false })
+    } catch {
+      // Silent — update check is best-effort
+    }
   },
 
   dismissUpdate: () => set({ updateDismissed: true }),
+
+  dismissCommitUpdate: () => set({ commitDismissed: true }),
 
   // ─── Lineage ──────────────────────────────────────────────────────────
 

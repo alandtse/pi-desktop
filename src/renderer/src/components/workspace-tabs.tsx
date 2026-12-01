@@ -399,7 +399,13 @@ export function WorkspaceTabs(): React.JSX.Element {
               }}
               className={clsx(
                 'group flex min-w-0 max-w-[240px] shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-[11px] transition-colors',
-                active ? 'bg-card text-primary' : 'text-muted hover:bg-highlight hover:text-secondary'
+                active ? 'bg-card text-primary' : 'text-muted hover:bg-highlight hover:text-secondary',
+                // A chat with no process behind it is still openable — the tab is
+                // the chat, not the runtime — but it opens slower and cannot
+                // answer until a process starts, so it reads as secondary. Muted
+                // rather than hidden: hiding it would make closing a runtime look
+                // like closing the chat.
+                !tab.live && 'opacity-60'
               )}
             >
               <button
@@ -418,6 +424,16 @@ export function WorkspaceTabs(): React.JSX.Element {
                 aria-current={active ? 'page' : undefined}
               >
                 {tab.kind === 'remote' ? <Laptop size={11} className="shrink-0 text-faint" /> : tab.runtime ? <SessionRuntimeIndicator runtime={tab.runtime} /> : null}
+                {/* A hollow dot where a live tab has an engine glyph: it says
+                    "this chat is still here, its process is not" without a
+                    status icon that would claim something is happening. */}
+                {!tab.live && tab.kind === 'local' && (
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full border border-faint"
+                    aria-label={t('workspaceTabs.sessionStopped')}
+                    title={t('workspaceTabs.sessionStopped')}
+                  />
+                )}
                 <span className="truncate">{tab.title}</span>
               </button>
               {tab.kind === 'local' && tab.runtime && (

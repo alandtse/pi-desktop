@@ -101,6 +101,7 @@ export const IPC_CHANNELS = {
   SYSTEM_OPEN_EXTERNAL: 'system:open-external',
   SYSTEM_GET_VERSION: 'system:get-version',
   UPDATE_CHECK: 'update:check',
+  UPDATE_CHECK_COMMIT: 'update:check-commit',
 
   // Activity
   ACTIVITY_GET_STATS: 'activity:get-stats',
@@ -1438,6 +1439,22 @@ export interface AppSettings {
   piExecutablePath: string
   /** Explicit engine identity; auto preserves legacy Pi/OMP detection. */
   piEngine: AgentEngine
+  /**
+   * Compare this build's git commit against the repository's, instead of only
+   * checking for a published release.
+   *
+   * For a bundle built from source this is the only check that can notice the
+   * binary is behind: every build of a checkout reports the version of the tag
+   * it descends from, so release comparison says "up to date" while the app is
+   * hundreds of commits behind. Off by default because it reports every local
+   * commit ahead of the branch as "up to date", which is correct but noisy for
+   * someone who builds from a fork on purpose.
+   */
+  commitUpdateCheck: boolean
+  /** Repository the commit check compares against, `owner/name`. */
+  commitUpdateRepo: string
+  /** Branch of that repository. */
+  commitUpdateBranch: string
   defaultArgs: string[]
   theme: string // 'system' or a theme id (built-in or user theme)
   // Themes 'system' switches between when the OS prefers light or dark. Each
@@ -1759,6 +1776,33 @@ export interface UpdateCheckResult {
   url: string
   // Release name/title, when available.
   name?: string
+}
+
+/**
+ * Result of comparing this build's commit against the repository's.
+ *
+ * Separate from the release check because the two answer different questions. A
+ * release check asks "is there a published version newer than mine", which is
+ * the right question for a user installing installers. A checkout built from
+ * source reports the same version as the tag it descends from no matter how far
+ * ahead it is, so the only way to notice that the binary on disk is behind the
+ * repo is to compare commits.
+ */
+export interface CommitCheckResult {
+  /** The commit this bundle was built from; empty when the build had no git. */
+  buildCommit: string
+  /** The repository's current commit on the watched branch; empty if unknown. */
+  latestCommit: string
+  /** Commits the repository has that this build does not; null when unknown. */
+  behind: number | null
+  /** Branch that was compared against. */
+  branch: string
+  /** Repository compared against, `owner/name`. */
+  repo: string
+  /** Commit URL to open, empty when unknown. */
+  url: string
+  /** Why the check could not answer, when it could not. */
+  error?: string
 }
 
 // ─── Workspace Types ────────────────────────────────────────────────────────

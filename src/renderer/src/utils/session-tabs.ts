@@ -115,6 +115,26 @@ export interface SessionTab {
    * machine, which the label has no room for — the label is the session.
    */
   tooltip?: string
+  /**
+   * Whether a process is behind this chat right now.
+   *
+   * A local session keeps its tab after its runtime stops: the tab is a chat you
+   * can reopen, not the process. That was invisible — a stopped session looked
+   * exactly like a running one — so the strip now sorts on this and styles by
+   * it. A remote chat is live in this sense too: its Pi runs elsewhere, and the
+   * tab would otherwise read as abandoned here.
+   */
+  live: boolean
+}
+
+/**
+ * Whether a local runtime currently has a process to answer with.
+ *
+ * `starting` counts: the process exists and is coming up, which is the state a
+ * tab is in for the second after it is opened. `error` and `stopped` do not.
+ */
+export function runtimeHasProcess(runtime: SessionRuntimeInfo | null): boolean {
+  return runtime !== null && (runtime.status === 'running' || runtime.status === 'starting')
 }
 
 /**
@@ -158,6 +178,9 @@ export function sessionTabs(options: {
     // "Folder (session)" — the folder is what tells two same-named sessions on
     // one machine apart, and the room id is the only last resort.
     tooltip: describeRemoteSession(row.session, row.ref.roomId),
+    // Its agent runs on the other machine, which this one cannot observe. It is
+    // not a chat whose process has gone away, so it must not be styled as one.
+    live: true,
   }))
 
   const local = Object.values(options.runtimes)
@@ -173,10 +196,17 @@ export function sessionTabs(options: {
         title: session?.name || session?.preview?.trim() || options.newSessionFallback,
         runtime,
         ref: null,
+        live: runtimeHasProcess(runtime),
       }
     })
 
-  return [...remote, ...local]
+  // Chats with something behind them first, so the ones you can act on without
+  // waiting for a process to start sit at the left where the eye lands. Order
+  // within each group is preserved, so a group still reads newest-first.
+  const ordered = [...remote, ...local]
+  const live = ordered.filter((tab) => tab.live)
+  const idle = ordered.filter((tab) => !tab.live)
+  return [...live, ...idle]
 }
 
 /** True when this tab is the chat currently on screen. */

@@ -136,6 +136,9 @@ export function SettingsPanel(): React.JSX.Element {
   const [autoScroll, setAutoScroll] = useState(draft0.autoScroll ?? settings?.autoScroll ?? DEFAULT_SETTINGS.autoScroll)
   const [singleDollarMath, setSingleDollarMath] = useState(draft0.singleDollarMath ?? settings?.singleDollarMath ?? DEFAULT_SETTINGS.singleDollarMath)
   const [desktopNotifications, setDesktopNotifications] = useState(draft0.desktopNotifications ?? settings?.desktopNotifications ?? DEFAULT_SETTINGS.desktopNotifications)
+  const [commitUpdateCheck, setCommitUpdateCheck] = useState(draft0.commitUpdateCheck ?? settings?.commitUpdateCheck ?? DEFAULT_SETTINGS.commitUpdateCheck)
+  const [commitUpdateRepo, setCommitUpdateRepo] = useState(draft0.commitUpdateRepo ?? settings?.commitUpdateRepo ?? DEFAULT_SETTINGS.commitUpdateRepo)
+  const [commitUpdateBranch, setCommitUpdateBranch] = useState(draft0.commitUpdateBranch ?? settings?.commitUpdateBranch ?? DEFAULT_SETTINGS.commitUpdateBranch)
   const [suggestNextSteps, setSuggestNextSteps] = useState(draft0.suggestNextSteps ?? settings?.suggestNextSteps ?? DEFAULT_SETTINGS.suggestNextSteps)
   const [resumeLastSession, setResumeLastSession] = useState(draft0.resumeLastSession ?? settings?.resumeLastSession ?? DEFAULT_SETTINGS.resumeLastSession)
   const [resumeInterruptedTurn, setResumeInterruptedTurn] = useState(
@@ -342,6 +345,9 @@ export function SettingsPanel(): React.JSX.Element {
     setAutoScroll(draft.autoScroll ?? settings.autoScroll)
     setSingleDollarMath(draft.singleDollarMath ?? settings.singleDollarMath)
     setDesktopNotifications(draft.desktopNotifications ?? settings.desktopNotifications)
+    setCommitUpdateCheck(draft.commitUpdateCheck ?? settings.commitUpdateCheck ?? DEFAULT_SETTINGS.commitUpdateCheck)
+    setCommitUpdateRepo(draft.commitUpdateRepo ?? settings.commitUpdateRepo ?? DEFAULT_SETTINGS.commitUpdateRepo)
+    setCommitUpdateBranch(draft.commitUpdateBranch ?? settings.commitUpdateBranch ?? DEFAULT_SETTINGS.commitUpdateBranch)
     setSuggestNextSteps(draft.suggestNextSteps ?? settings.suggestNextSteps)
     setResumeLastSession(draft.resumeLastSession ?? settings.resumeLastSession)
     setResumeInterruptedTurn(draft.resumeInterruptedTurn ?? settings.resumeInterruptedTurn)
@@ -604,6 +610,9 @@ export function SettingsPanel(): React.JSX.Element {
       autoScroll,
       singleDollarMath,
       desktopNotifications,
+      commitUpdateCheck,
+      commitUpdateRepo: commitUpdateRepo.trim(),
+      commitUpdateBranch: commitUpdateBranch.trim(),
       suggestNextSteps,
       resumeLastSession,
       resumeInterruptedTurn,
@@ -681,6 +690,9 @@ export function SettingsPanel(): React.JSX.Element {
       autoScroll: DEFAULT_SETTINGS.autoScroll,
       singleDollarMath: DEFAULT_SETTINGS.singleDollarMath,
       desktopNotifications: DEFAULT_SETTINGS.desktopNotifications,
+      commitUpdateCheck: DEFAULT_SETTINGS.commitUpdateCheck,
+      commitUpdateRepo: DEFAULT_SETTINGS.commitUpdateRepo,
+      commitUpdateBranch: DEFAULT_SETTINGS.commitUpdateBranch,
       suggestNextSteps: DEFAULT_SETTINGS.suggestNextSteps,
       resumeLastSession: DEFAULT_SETTINGS.resumeLastSession,
       resumeInterruptedTurn: DEFAULT_SETTINGS.resumeInterruptedTurn,
@@ -709,6 +721,9 @@ export function SettingsPanel(): React.JSX.Element {
     setAutoScroll(defaults.autoScroll!)
     setSingleDollarMath(defaults.singleDollarMath!)
     setDesktopNotifications(defaults.desktopNotifications!)
+    setCommitUpdateCheck(defaults.commitUpdateCheck!)
+    setCommitUpdateRepo(defaults.commitUpdateRepo!)
+    setCommitUpdateBranch(defaults.commitUpdateBranch!)
     setSuggestNextSteps(defaults.suggestNextSteps!)
     setResumeLastSession(defaults.resumeLastSession!)
     setResumeInterruptedTurn(defaults.resumeInterruptedTurn!)
@@ -1145,6 +1160,55 @@ export function SettingsPanel(): React.JSX.Element {
           >
             <Toggle checked={resumeLastSession} onChange={(v) => { setResumeLastSession(v); setSettingsDraft({ resumeLastSession: v }) }} />
           </SettingsRow>
+
+          {/* A build from source reports the version of the tag it descends
+              from, so the release check cannot see that it is behind. Comparing
+              commits can, and this is where the user turns that on. */}
+          <SettingsRow
+            label={t('settings.commitUpdateCheck.label')}
+            description={t('settings.commitUpdateCheck.description')}
+          >
+            <Toggle
+              checked={commitUpdateCheck}
+              onChange={(v) => { setCommitUpdateCheck(v); setSettingsDraft({ commitUpdateCheck: v }) }}
+            />
+          </SettingsRow>
+          {commitUpdateCheck && (
+            <>
+              <SettingsRow
+                label={t('settings.commitUpdateRepo.label')}
+                description={t('settings.commitUpdateRepo.description')}
+              >
+                <input
+                  type="text"
+                  value={commitUpdateRepo}
+                  onChange={(event) => {
+                    setCommitUpdateRepo(event.target.value)
+                    setSettingsDraft({ commitUpdateRepo: event.target.value })
+                  }}
+                  spellCheck={false}
+                  className="w-56 rounded border border-border-strong bg-app px-2 py-1 text-xs text-primary focus:border-accent focus:outline-none"
+                  placeholder="owner/name"
+                />
+              </SettingsRow>
+              <SettingsRow
+                label={t('settings.commitUpdateBranch.label')}
+                description={t('settings.commitUpdateBranch.description')}
+              >
+                <input
+                  type="text"
+                  value={commitUpdateBranch}
+                  onChange={(event) => {
+                    setCommitUpdateBranch(event.target.value)
+                    setSettingsDraft({ commitUpdateBranch: event.target.value })
+                  }}
+                  spellCheck={false}
+                  className="w-40 rounded border border-border-strong bg-app px-2 py-1 text-xs text-primary focus:border-accent focus:outline-none"
+                  placeholder="master"
+                />
+              </SettingsRow>
+            </>
+          )}
 
           {/* Only meaningful while sessions resume at all: a session that is not
               reopened cannot be continued. */}

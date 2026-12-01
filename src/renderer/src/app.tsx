@@ -28,7 +28,7 @@ import { useAppStore } from './store'
 import { handleAppShortcut, handleAppShortcutAfterTarget, handleAppShortcutRelease, releasePushToTalk } from './utils/app-shortcuts'
 import { emitVoiceShortcut } from './voice/voice-shortcut'
 import { useEffect } from 'react'
-import { ArrowUpCircle, FolderOpen, PanelLeft, X } from 'lucide-react'
+import { ArrowUpCircle, FolderOpen, GitCommitHorizontal, PanelLeft, X } from 'lucide-react'
 
 export function App(): React.JSX.Element {
   const { t } = useTranslation()
@@ -43,6 +43,9 @@ export function App(): React.JSX.Element {
   const updateInfo = useAppStore((state) => state.updateInfo)
   const updateDismissed = useAppStore((state) => state.updateDismissed)
   const dismissUpdate = useAppStore((state) => state.dismissUpdate)
+  const commitInfo = useAppStore((state) => state.commitInfo)
+  const commitDismissed = useAppStore((state) => state.commitDismissed)
+  const dismissCommitUpdate = useAppStore((state) => state.dismissCommitUpdate)
   const workflowPanelOpen = useAppStore((state) => state.workflowPanelOpen)
   const workflowPanelFilter = useAppStore((state) => state.workflowPanelFilter)
   const workflowPanelWorkspaceId = useAppStore((state) => state.workflowPanelWorkspaceId)
@@ -93,6 +96,18 @@ export function App(): React.JSX.Element {
   const isHome = currentView === 'home'
   const showChrome = !isHome
   const showUpdateBanner = !!updateInfo?.updateAvailable && !updateDismissed
+  // A source build's version does not move when the repo does, so the release
+  // banner above can be absent while the binary is far behind. A build AHEAD of
+  // the branch is a normal working checkout, so only commits the repo has that
+  // this build does not count — and an unknown count shows nothing at all.
+  const commitBehind = commitInfo?.behind
+  const showCommitBanner =
+    !commitDismissed &&
+    !showUpdateBanner &&
+    !!commitInfo &&
+    commitBehind !== null &&
+    commitBehind !== undefined &&
+    commitBehind > 0
   const globalWorkflowOpen =
     showChrome && workflowPanelOpen && !workflowPanelFilter && workflowPanelWorkspaceId === null
 
@@ -136,6 +151,38 @@ export function App(): React.JSX.Element {
             onClick={dismissUpdate}
             className="rounded p-0.5 text-white/80 hover:bg-white/20 hover:text-white transition-colors"
             aria-label={t('app.updateBanner.dismissAriaLabel')}
+            title={t('common.dismiss')}
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
+      {showCommitBanner && commitInfo && (
+        <div className="flex shrink-0 items-center justify-center gap-3 bg-warning px-4 py-1.5 text-xs text-white">
+          <GitCommitHorizontal size={14} className="shrink-0" />
+          <span>
+            <Trans
+              i18nKey="app.commitBanner.behind"
+              values={{
+                count: commitInfo.behind ?? 0,
+                branch: commitInfo.branch,
+                shortCommit: commitInfo.buildCommit.slice(0, 7),
+              }}
+              components={{ strong: <strong /> }}
+            />
+          </span>
+          {commitInfo.url && (
+            <button
+              onClick={() => window.piDesktop.system.openExternal(commitInfo.url)}
+              className="rounded bg-white/20 px-2 py-0.5 font-medium hover:bg-white/30 transition-colors"
+            >
+              {t('app.commitBanner.openButton')}
+            </button>
+          )}
+          <button
+            onClick={dismissCommitUpdate}
+            className="rounded p-0.5 text-white/80 hover:bg-white/20 hover:text-white transition-colors"
+            aria-label={t('app.commitBanner.dismissAriaLabel')}
             title={t('common.dismiss')}
           >
             <X size={13} />

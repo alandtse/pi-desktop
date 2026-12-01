@@ -28,6 +28,12 @@ export const GIT_CONVEYOR_NOTICE_TIMEOUT_MS = {
 export const DEFAULT_SETTINGS: AppSettings = {
   piExecutablePath: 'pi',
   piEngine: 'auto',
+  // A release-only check cannot tell a source build that it is behind: every
+  // build of this checkout reports the tag version it descends from. Opting in
+  // to the commit check is what makes "am I desynced?" answerable.
+  commitUpdateCheck: false,
+  commitUpdateRepo: 'alandtse/pi-desktop',
+  commitUpdateBranch: 'master',
   defaultArgs: [],
   theme: 'system',
   systemLightTheme: 'light',

@@ -8,6 +8,14 @@
     "workingInAnotherWorkspace": "Pi працює в іншому проєкті"
   },
   "app": {
+    "commitBanner": {
+      "behind_one": "Ця збірка відстає від {{branch}} на <strong>{{count}} коміт</strong> (зібрана з {{shortCommit}}).",
+      "behind_few": "",
+      "behind_many": "",
+      "behind_other": "Ця збірка відстає від {{branch}} на <strong>{{count}} комітів</strong> (зібрана з {{shortCommit}}).",
+      "dismissAriaLabel": "Закрити сповіщення про застарілу збірку",
+      "openButton": "Відкрити"
+    },
     "dropFolder": {
       "description": "Відкриває папку як проєкт (за потреби створює його)",
       "title": "Перетягніть папку, щоб відкрити проєкт"
@@ -1401,6 +1409,18 @@
       "description": "Розмір шрифту редактора коду та перегляду файлів",
       "label": "Розмір шрифту коду"
     },
+    "commitUpdateBranch": {
+      "description": "Гілка, за якою має йти збірка, зазвичай master.",
+      "label": "Гілка для порівняння"
+    },
+    "commitUpdateCheck": {
+      "description": "Порівнює коміт, з якого зібрано цю збірку, з репозиторієм, щоб збірка з вихідних кодів помічала відставання. Номер версії у збірки з вихідних кодів не змінюється, тому це єдина перевірка, яка може про це повідомити.",
+      "label": "Перевіряти коміт цієї збірки"
+    },
+    "commitUpdateRepo": {
+      "description": "owner/name на GitHub. У ньому має бути коміт цієї збірки.",
+      "label": "Репозиторій для порівняння"
+    },
     "consensusMode": {
       "arbiterOption": "Об’єднання арбітром (швидко)",
       "debateOption": "Один раунд обговорення (повільніше, вартість ~×2)",
@@ -2413,6 +2433,7 @@
     "remoteSessionCount_other": "{{count}} сеансу",
     "removeWorkspaceAriaLabel": "Прибрати {{name}}",
     "sessions": "Сесії",
+    "sessionStopped": "Процес Pi не запущено",
     "tools": "Інструменти"
   }
 }

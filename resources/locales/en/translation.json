@@ -8,6 +8,12 @@
     "workingInAnotherWorkspace": "Pi is working in another workspace"
   },
   "app": {
+    "commitBanner": {
+      "behind_one": "This build is <strong>{{count}} commit</strong> behind {{branch}} (built from {{shortCommit}}).",
+      "behind_other": "This build is <strong>{{count}} commits</strong> behind {{branch}} (built from {{shortCommit}}).",
+      "dismissAriaLabel": "Dismiss the build-is-behind notice",
+      "openButton": "View"
+    },
     "dropFolder": {
       "description": "Opens that folder as a workspace (creates one if needed)",
       "title": "Drop folder to open as project"
@@ -1343,6 +1349,18 @@
       "description": "Font size for the code editor / file viewer",
       "label": "Code Editor Font Size"
     },
+    "commitUpdateBranch": {
+      "description": "The branch a build is expected to track, usually master.",
+      "label": "Branch to compare"
+    },
+    "commitUpdateCheck": {
+      "description": "Compare the commit this build was built from against the repository, so a build from source notices when it is behind. Release versions do not change for a source build, so this is the only check that can tell you.",
+      "label": "Check this build's commit"
+    },
+    "commitUpdateRepo": {
+      "description": "owner/name on GitHub. It must contain the commit this build came from.",
+      "label": "Repository to compare"
+    },
     "consensusMode": {
       "arbiterOption": "Arbiter merge (fast)",
       "debateOption": "One debate round (slower, ~2x cost)",
@@ -2281,6 +2299,7 @@
     "remoteSessionCount_other": "{{count}} sessions",
     "removeWorkspaceAriaLabel": "Remove {{name}}",
     "sessions": "Sessions",
+    "sessionStopped": "No Pi process running",
     "tools": "Tools"
   }
 }

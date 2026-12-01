@@ -33,6 +33,7 @@ import type {
   NoteInput,
   NoteUpdate,
   UpdateCheckResult,
+  CommitCheckResult,
   SessionLineageRecord,
   ModelsConfig,
   ModelsReadResult,
@@ -475,9 +476,10 @@ interface PiDesktopAPI {
     get(): Promise<DiagnosticsReport>
   }
 
-  // Update check (GitHub releases)
+  // Update checks: published releases, and (for a source build) the commit.
   updates: {
     check(): Promise<UpdateCheckResult>
+    checkCommit(): Promise<CommitCheckResult>
   }
 
   terminal: {
@@ -832,6 +834,9 @@ const api: PiDesktopAPI = {
 
   updates: {
     check: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_CHECK),
+    // Compare this build's commit against the repo's, for a checkout built from
+    // source: release comparison cannot see that such a build is behind.
+    checkCommit: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_CHECK_COMMIT),
   },
 
   terminal: {

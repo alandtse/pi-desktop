@@ -113,7 +113,7 @@ export function registerIpcHandlers(
   registerFileHandlers(ctx)
   registerGitConveyorHandlers(ctx)
   registerSystemHandlers(ctx)
-  registerUpdateHandlers()
+  registerUpdateHandlers(ctx)
   registerDiagnosticsHandlers(ctx)
   registerWorkflowHandlers(ctx)
   registerSubagentHandlers(ctx)

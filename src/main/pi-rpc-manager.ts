@@ -24,6 +24,7 @@ import {
 } from './pi-binary-resolution'
 import { escapeCmdSpawn } from './cmd-escape'
 import { StreamingTextTracker } from './streaming-text-tracker'
+import { JsonlChunkAssembler } from './jsonl-chunk-assembler'
 import { appLog } from './app-log'
 import { getGuiDataPath } from './app-data-paths'
 import { loadPiDotenv } from './pi-dotenv'
@@ -709,7 +710,17 @@ export class RpcTimeoutError extends Error {
 export class PiRpcManager extends EventEmitter {
   private process: ChildProcess | null = null
   private status: PiProcessStatus = 'stopped'
-  private stdoutBuffer = ''
+  /**
+   * Reassembles JSONL lines from pipe chunks in linear time.
+   *
+   * A `get_messages` response is one line carrying the whole conversation, and
+   * a pipe splits it into many chunks. Building that line by appending each
+   * chunk to a string is quadratic in its length — measured 1.0 s for a 10 MB
+   * line at 16 KB chunks and 2.0 s at 8 KB, which is what Windows pipes deliver
+   * — and it runs on the main process, the only thread that answers IPC. See
+   * jsonl-chunk-assembler.ts for the measurements and the replacement.
+   */
+  private readonly stdoutLines = new JsonlChunkAssembler()
   private stderrBuffer = ''
   private pendingResponses = new Map<string, PendingResponse>()
   private nextRequestId = 1
@@ -1137,34 +1148,15 @@ export class PiRpcManager extends EventEmitter {
     // stdout: JSONL events
     this.process.stdout?.on('data', (chunk: Buffer) => {
       this.startupSawOutput = true
-      this.stdoutBuffer += this.decoder.write(chunk)
-
-      while (true) {
-        const newlineIndex = this.stdoutBuffer.indexOf('\n')
-        if (newlineIndex === -1) break
-
-        let line = this.stdoutBuffer.slice(0, newlineIndex)
-        this.stdoutBuffer = this.stdoutBuffer.slice(newlineIndex + 1)
-
-        // Strip optional \r
-        if (line.endsWith('\r')) {
-          line = line.slice(0, -1)
-        }
-
-        if (line.length > 0) {
-          this.handleLine(line)
-        }
+      for (const line of this.stdoutLines.push(this.decoder.write(chunk))) {
+        this.handleLine(line)
       }
     })
 
     this.process.stdout?.on('end', () => {
-      this.stdoutBuffer += this.decoder.end()
-      if (this.stdoutBuffer.length > 0) {
-        let line = this.stdoutBuffer
-        if (line.endsWith('\r')) line = line.slice(0, -1)
-        if (line.length > 0) this.handleLine(line)
+      for (const line of this.stdoutLines.end(this.decoder.end())) {
+        this.handleLine(line)
       }
-      this.stdoutBuffer = ''
     })
 
     // stderr: capture for diagnostics
@@ -1349,7 +1341,7 @@ export class PiRpcManager extends EventEmitter {
       this.process = null
     }
 
-    this.stdoutBuffer = ''
+    this.stdoutLines.reset()
     this.decoder = new StringDecoder('utf8')
     this.rpcFrameDecoder = new RpcFrameDecoder()
   }
