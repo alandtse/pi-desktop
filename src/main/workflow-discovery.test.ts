@@ -234,6 +234,13 @@ test('a missing session store never erases the projections built from the run fi
 })
 
 test('discovery results are cached and reused between polls', async () => {
+  // The cache key is a stamp over Pi's session store, so this test must own that
+  // store: with the default `~/.pi/agent/sessions` the running app (or a parallel
+  // fixture) can add a session dir between the two calls, move the stamp, and
+  // turn an asserted cache hit into a re-walk.
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR
+  const agentDir = await mkdtemp(join(homedir(), 'pi-discovery-agent-'))
+  process.env.PI_CODING_AGENT_DIR = agentDir
   const fixture = await makeFixture()
   try {
     clearWorkflowProjectDiscoveryCache()
@@ -247,6 +254,9 @@ test('discovery results are cached and reused between polls', async () => {
     assert.notEqual(third.projects, first.projects)
   } finally {
     await fixture.cleanup()
+    await rm(agentDir, { recursive: true, force: true })
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir
     clearWorkflowProjectDiscoveryCache()
   }
 })

@@ -69,15 +69,18 @@ test('a streamed run that exceeds its budget reports the timeout and keeps its o
     process.env.SHELL = '/bin/sh'
     setPiExecutableOverride(script, 'pi')
     const lines: string[] = []
-    // The budget must outlast process + shell startup so the first line lands
-    // before the inactivity timer fires; the script then stays quiet for 30 s.
-    const result = await runPiCli(['update', '--all'], dir, 2_500, 'pi', {
+    // The budget only has to outlast process and shell startup — the script
+    // prints its first line immediately, which re-arms the timer, and then stays
+    // quiet for 30 s. A tight budget made this fail under full-suite load: spawn
+    // alone sometimes exceeded it, so the timer fired before any output arrived
+    // and the assertion tested scheduling luck instead of the timeout path.
+    const result = await runPiCli(['update', '--all'], dir, 8_000, 'pi', {
       onLine: (line) => lines.push(line),
     })
     assert.equal(result.success, false)
     // The partial output survives, so a killed run is not mistaken for silence.
     assert.match(result.output, /starting work/)
-    assert.match(result.output, /timed out after 3 s|timed out after 2 s/)
+    assert.match(result.output, /timed out after 8 s/)
     assert.deepEqual(lines, ['starting work'])
   } finally {
     setPiExecutableOverride(null, 'auto')

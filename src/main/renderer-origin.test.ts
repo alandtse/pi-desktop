@@ -8,7 +8,11 @@ import { test } from 'node:test'
 import { isTrustedRendererUrl, rendererIndexUrl } from './renderer-origin'
 
 const INDEX = '/opt/app/resources/renderer/index.html'
-const NATIVE_PROBE_TIMEOUT_MS = 20_000
+// A real Electron cold start, run from a suite that spawns 1700+ other tests:
+// the probe itself needs ~1 s alone, but under that load its startup has been
+// seen to exceed 20 s, which failed the case as a timeout rather than as a wrong
+// answer. The budget is not what the test asserts — the trusted-URL result is.
+const NATIVE_PROBE_TIMEOUT_MS = 120_000
 // windows short names (ZERONO~1) and other chars chromium writes its own way
 const AWKWARD_FOLDER_NAMES = ['ZERONO~1', 'a[b]', 'a%41', 'sp ace', '中文用户', "a'b!$&()+,;=@", 'a#b']
 
