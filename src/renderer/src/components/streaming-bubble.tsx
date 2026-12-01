@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { StreamingMarkdown } from './streaming-markdown'
 import { toolLabel, toolCallLabel, toolCallStatusLabel } from '../message-grouping'
+import { stripLeakedToolSyntax } from '../leaked-tool-syntax'
 import { splitClaudeCliMarkers } from '../claude-cli-markers'
 import { mayBeNextStepsCall } from '../next-steps'
 import { toolCallIconFor } from './tool-call-icon'
@@ -31,8 +32,16 @@ interface StreamingBubbleProps {
 export function StreamingBubble({ content: rawContent, thinking, toolCalls }: StreamingBubbleProps): React.JSX.Element {
   const { t } = useTranslation()
   const provider = useAppStore((state) => state.sessionState?.model?.provider)
+  // The store blanks a leaked tool-call wrapper out of each delta as it arrives
+  // (see placeStreamedTextDelta in store.ts) — it must not SHORTEN the buffer,
+  // because the stream's offsets address the model's own text. Blanks are right
+  // for offset arithmetic and wrong for the screen, so they come off here.
+  //
+  // This is deliberately a second layer, not the only one: a turn already in
+  // flight when the store's sanitizing landed, and any path that sets
+  // streamingContent wholesale, still get cleaned before paint.
   const { content, toolCalls: markerCalls } = useMemo(
-    () => splitClaudeCliMarkers(rawContent, provider, true),
+    () => splitClaudeCliMarkers(stripLeakedToolSyntax(rawContent), provider, true),
     [rawContent, provider]
   )
   // Suggested next steps appear as buttons once the turn ends, never as a live

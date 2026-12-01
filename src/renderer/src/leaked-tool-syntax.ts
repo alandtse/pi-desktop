@@ -37,11 +37,19 @@
  */
 const FULLWIDTH_BAR = '\uFF5C'
 
+/**
+ * The tag body: `<`, an optional `/`, the DSML marker, then anything up to `>`.
+ *
+ * ONE source for both patterns below, because they must stay in lockstep. They
+ * previously diverged: the stripping pattern matched `<|DSML| invoke>` (note the
+ * SPACE after the marker) while every check written against the narrow form
+ * missed it, so a tag that was clearly on screen kept being reported as "not
+ * matched" depending on which pattern the reader happened to consult.
+ */
+const LEAKED_TAG_SOURCE = '<\\/?' + FULLWIDTH_BAR + 'DSML' + FULLWIDTH_BAR + '[^<>]*>'
+
 /** `<`, an optional `/`, then the DSML marker, then `>` — the tag itself. */
-const LEAKED_TAG = new RegExp(
-  '<\\/?' + FULLWIDTH_BAR + 'DSML' + FULLWIDTH_BAR + '[^<>]*>',
-  'g'
-)
+const LEAKED_TAG = new RegExp(LEAKED_TAG_SOURCE, 'g')
 
 /**
  * True when the text carries a leaked DSML wrapper tag. Used by callers that
@@ -78,4 +86,27 @@ export function stripLeakedToolSyntax(text: string): string {
   // break survives: only runs of three or more newlines fold down to two.
   const collapsed = withoutTags.replace(/\n{3,}/g, '\n\n').trim()
   return collapsed
+}
+
+/**
+ * The same removal, but every tag becomes a RUN OF SPACES instead of vanishing.
+ *
+ * This exists only for the live stream, and the reason is `placeStreamedDelta`:
+ * a mid-stream delta carries an OFFSET into the message as the MODEL wrote it,
+ * and a delta is skipped when `offset > current.length`. Shortening `current`
+ * therefore desynchronises every later delta from the model's offsets and can
+ * silently drop the rest of the answer.
+ *
+ * Replacing with whitespace keeps `length` identical, so offsets stay valid
+ * forever. The result is for DISPLAY ONLY — persist the trimmed form below, and
+ * let markdown rendering collapse the runs. Both shapes observed in real
+ * transcripts come through this path: the bare `</\uFF5C DSML\uFF5C invoke>` and the
+ * attached `<\uFF5C DSML\uFF5C parameter ...>prose`, where the prose is kept.
+ */
+export function blankLeakedToolSyntax(text: string): string {
+  if (!text.includes('DSML')) return text
+  // A fresh non-global regex per call: the shared `LEAKED_TAG` carries `lastIndex`
+  // state, and a sanitizer that ran in the middle of a stream must not leave a
+  // mark on a regex another caller reads.
+  return text.replace(new RegExp(LEAKED_TAG_SOURCE, 'g'), (tag) => ' '.repeat(tag.length))
 }

@@ -19,7 +19,7 @@ import {
 import { promptHistoryFrom } from './prompt-history'
 import { moveProjectTab, projectTabs, readProjectTabOrder, rememberProjectTabOrder } from './utils/tab-navigation'
 import { parseAgentMessage, type DisplayAttachment, type DisplayMessage } from './message-parsing'
-import { stripLeakedToolSyntax } from './leaked-tool-syntax'
+import { stripLeakedToolSyntax, blankLeakedToolSyntax } from './leaked-tool-syntax'
 import { relayEventsToDisplayMessages } from './relay-transcript'
 import { isStoppedAnswer } from '../../shared/stopped-answer'
 import { stripAnsi } from './utils/strip-ansi'
@@ -5384,6 +5384,35 @@ export function placeStreamedDelta(current: string, delta: string, offset: numbe
   return offset + delta.length <= current.length ? current : current.slice(0, offset) + delta
 }
 
+/**
+ * `placeStreamedDelta` for the TEXT stream, where a delta may carry a leaked
+ * tool-call wrapper.
+ *
+ * The blanking runs on the WHOLE buffer after the delta lands, not on the delta
+ * alone. A wrapper arrives token by token, so `<` can be in one delta and `>`
+ * three deltas later; sanitizing each delta in isolation sees two fragments, never
+ * a tag, and lets the wrapper straight through. (The regression test that drove
+ * this home splits the tag across three deltas, and a per-delta version fails it.)
+ * Blanking the buffer once a tag is COMPLETE hides it on the arrival of the final
+ * `>`, which is the earliest moment it could be hidden without buffering output.
+ *
+ * Whole-buffer blanking is safe for offsets because it is length-preserving, so
+ * `current.length === highest offset seen` still holds and `placeStreamedDelta`
+ * never starts rejecting real deltas. It is also cheap: `blankLeakedToolSyntax`
+ * returns early when the buffer has no `DSML` in it, which is every delta before
+ * a wrapper starts and every delta after one has been blanked.
+ *
+ * This is where the sanitizer belongs rather than in the renderer component. The
+ * saved-message path and the remote path were both sanitized; the LOCAL live
+ * stream was not, so a wrapper painted for the couple of seconds the turn ran and
+ * vanished once the record was committed. Fixing it in the component would have
+ * left the stored `streamingContent` dirty and made that mismatch permanent.
+ */
+function placeStreamedTextDelta(current: string, delta: string, offset: number | undefined): string | null {
+  const placed = placeStreamedDelta(current, delta, offset)
+  return placed === null ? null : blankLeakedToolSyntax(placed)
+}
+
 // Counts committed assistant messages, so a streamed-text snapshot requested
 // for one message is never applied to the next.
 let committedStreamCount = 0
@@ -5437,9 +5466,12 @@ function handleMessageUpdate(
     case 'text_delta':
     case 'thinking_delta': {
       const field = STREAMED_DELTA_FIELDS[assistantMessageEvent.type]
+      // Only the TEXT stream can carry a wrapper; thinking is the model's own
+      // reasoning channel and must not be rewritten.
+      const place = field === 'streamingContent' ? placeStreamedTextDelta : placeStreamedDelta
       let missedStart = false
       set((state) => {
-        const placed = placeStreamedDelta(state[field], assistantMessageEvent.delta ?? '', assistantMessageEvent.offset)
+        const placed = place(state[field], assistantMessageEvent.delta ?? '', assistantMessageEvent.offset)
         if (placed !== null) return { [field]: placed }
         missedStart = true
         return {}
