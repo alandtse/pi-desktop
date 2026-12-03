@@ -50,8 +50,13 @@ const quietWindow = (): Promise<void> => new Promise((resolve) => setTimeout(res
 test('a new file in a nested folder is reported by its tree path', async () => {
   const root = makeTempDir('pi-ftw-nested-')
   await mkdir(join(root, 'src', 'lib'), { recursive: true })
-  const { watch, recorder } = startRecording(root)
+  const { watch, recorder } = startRecording(root, DEFAULT_MAX_DEPTH)
+  // `ready` resolves once every folder has a watch. On macOS the kernel may
+  // still be draining the watches registered during the walk, so a write in the
+  // same tick can be missed; give the last registration a moment to take hold
+  // before relying on it. Linux does not need the pause, and it costs 100 ms.
   await watch.ready
+  await new Promise((resolve) => setTimeout(resolve, 100))
   try {
     await writeFile(join(root, 'src', 'lib', 'a.ts'), 'a')
     await recorder.reported('src/lib/a.ts')

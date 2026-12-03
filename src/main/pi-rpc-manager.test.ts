@@ -580,6 +580,7 @@ process.stdin.resume()
 async function withFakeEngine(
   run: (manager: PiRpcManager, startEnv: Record<string, string>) => Promise<void>,
   env: Record<string, string>,
+  readyMs = TEST_READY_MS,
 ): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'pi-fake-engine-'))
   const script = join(dir, 'fake-pi')
@@ -589,7 +590,7 @@ async function withFakeEngine(
   // Startup timing must not include the developer's interactive shell setup.
   process.env.SHELL = join(dir, 'no-such-shell')
   setPiExecutableOverride(script, 'pi')
-  const manager = new PiRpcManager({ waitingNoticeMs: TEST_WAITING_NOTICE_MS, readyMs: TEST_READY_MS })
+  const manager = new PiRpcManager({ waitingNoticeMs: TEST_WAITING_NOTICE_MS, readyMs })
   try {
     await run(manager, env)
   } finally {
@@ -665,13 +666,18 @@ test('a chatty but never-ready Pi fails at the deadline with an engine-busy erro
 })
 
 test('a Pi that exits before ready fails fast without waiting for the deadline', SKIP_ON_WINDOWS, async () => {
+  // The deadline must be well above the time a spawn can take under a loaded
+  // suite, or the assertion cannot tell "did not wait" from "the machine was
+  // busy": with a 2 s deadline a slow spawn alone read as a failed start.
+  const DEADLINE_MS = 30_000
   await withFakeEngine(async (manager, env) => {
     const startedAt = Date.now()
     const status = await manager.start({ env })
+    const elapsed = Date.now() - startedAt
     assert.equal(status.status, 'error')
     assert.match(status.error ?? '', new RegExp(`exited with code ${FAKE_EXIT_CODE} before becoming ready`))
-    assert.ok(Date.now() - startedAt < TEST_READY_MS, 'a dead process must not inherit the deadline')
-  }, { FAKE_PI_MODE: 'exit' })
+    assert.ok(elapsed < DEADLINE_MS / 3, `a dead process must not inherit the deadline (took ${elapsed} ms)`)
+  }, { FAKE_PI_MODE: 'exit' }, DEADLINE_MS)
 })
 test('a start right after a stop during startup spawns a new process with the new options', SKIP_ON_WINDOWS, async () => {
   await withFakeEngine(async (manager) => {

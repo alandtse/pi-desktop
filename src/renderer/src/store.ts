@@ -5347,6 +5347,13 @@ export const useAppStore = create<AppState & AppActions>((set, get) => ({
       // The project tab is reopening the chat that was left here, so its
       // half-written paragraph belongs back on screen too.
       restoreLiveTurnInto(projectedSessionPath, get().sessionRuntimes, set)
+      // No cache and no process yet: the project's last session is on disk, so
+      // read it. Without this a project tab opened after a restart showed a
+      // spinner for the whole agent start, and `awaitingSession` callers (the
+      // session row and Mission Control) never reached a load at all.
+      if (projectedSessionPath && get().messages.length === 0) {
+        void paintFromSessionFile(set, get, projectedSessionPath)
+      }
       void window.piDesktop.ui.flushPendingPrompts(workspace.id)
       scheduleSessionListRefresh(get)
       if (!live && options?.awaitingSession !== true) {

@@ -604,3 +604,40 @@ test('clicking a tab whose agent is starting paints the file before the switch a
   messagesGate.release()
   await switching
 })
+
+test('a project tab with no cache reads the session file instead of spinning', async () => {
+  // The project-tab entry: `awaitingSession` callers (a session row, Mission
+  // Control) skip openLastSession, so before this the only source was the cache.
+  // After a restart there is no cache, so the tab spun until the agent started.
+  await quiesce()
+  // A path no earlier test warmed: the cache is module-level, and a hit there
+  // paints before the file is ever read, which is not what this asserts.
+  const PROJECT_FILE = '/home/user/.pi/agent/sessions/--tmp-one--/project-cold.jsonl'
+  fileMessages = [
+    { id: 'm1', role: 'user', content: [{ type: 'text', text: 'from the project file' }], timestamp: 1 },
+  ]
+  listRows = [{
+    path: PROJECT_FILE, name: 'a', preview: 'from the project file', sessionId: 'id', piSessionId: 'id',
+    messageCount: 1, lastModified: 1, projectPath: WORKSPACE.path, projectName: 'One',
+  }]
+  useAppStore.setState({
+    activeWorkspace: OTHER_WORKSPACE,
+    sessionList: listRows,
+    sessionRuntimes: {},
+    piStatus: 'stopped',
+    messages: [],
+  })
+
+  // Held so the engine's answer cannot land first: this asserts the paint that
+  // happens BEFORE any agent answers, which is the whole claim.
+  messagesGate = gate()
+  await useAppStore.getState().activateWorkspace(WORKSPACE.id, { awaitingSession: true })
+  await settle()
+
+  assert.deepEqual(
+    useAppStore.getState().messages.map((message) => message.content),
+    ['from the project file'],
+    'the project tab must read the file, not wait for an agent start',
+  )
+  messagesGate.release()
+})
