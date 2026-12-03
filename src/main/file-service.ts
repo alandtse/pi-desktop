@@ -683,6 +683,13 @@ export class FileService {
           return
         }
         const relativePath = toTreePath(filename)
+        // macOS FSEvents reports a change to the watched folder itself as the
+        // folder's own name, with no path in it. That name is not a path inside
+        // the workspace, and it matches no ignore rule, so it escaped as a fake
+        // file change: the "changes under node_modules must not emit events"
+        // case saw it every time on macOS and never on Linux (where the folder
+        // is watched per-directory and no such event exists).
+        if (relativePath === basename(this.workspacePath)) return
         if (!this.isIgnoredRelativePath(relativePath)) emit(relativePath)
       })
       watcher.on('error', (err) => this.reportWatchError(err))

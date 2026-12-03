@@ -22,7 +22,16 @@ export interface ChromiumProbeRun {
   error?: Error
 }
 
-const PROBE_TIMEOUT_MS = 30_000
+/**
+ * A real Electron cold start, run beside the rest of the suite.
+ *
+ * 30 s was enough on an idle machine and not enough when the full renderer
+ * suite is running: the probe spawns Electron while hundreds of other tests
+ * compete for the CPU, and a timeout here fails a test that asserts rendering,
+ * not startup speed. The probe kills its child with SIGKILL, so a genuine hang
+ * still fails -- just later.
+ */
+const PROBE_TIMEOUT_MS = 120_000
 const PROBE_TEMP_PREFIX = 'pi-chromium-probe-'
 const PROBE_SCRIPT = 'probe.js'
 const RESULTS_FILE = 'results.json'

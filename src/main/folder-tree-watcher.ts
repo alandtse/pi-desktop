@@ -1,6 +1,6 @@
 import { watch, type Dirent, type FSWatcher } from 'fs'
 import { lstat, readdir } from 'fs/promises'
-import { join } from 'path'
+import { basename, join } from 'path'
 
 const ROOT_FOLDER = ''
 const ROOT_DEPTH = 0
@@ -75,6 +75,11 @@ export function watchFolderTree(root: string, options: FolderTreeWatchOptions): 
       onChange(folder)
       return
     }
+    // macOS reports a change to the watched folder itself as the folder's own
+    // name, with no path in it. That name is not an entry inside the folder, so
+    // treating it as one invents a file at a path nobody wrote. Linux, which is
+    // the platform this watcher serves, names only real entries.
+    if (name === basename(join(root, folder))) return
     const entry = childTreePath(folder, name)
     if (isIgnored(entry)) return
     onChange(entry)
