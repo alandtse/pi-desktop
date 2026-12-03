@@ -243,6 +243,7 @@ test('a session tab with a live runtime paints before the switch answers', async
     'a cached transcript must not wait on the runtime bind',
   )
   switchGate.release()
+  messagesGate.release()
   await switching
 })
 
@@ -563,4 +564,43 @@ test('a starting chat does not overwrite a transcript already on screen', async 
     ['already here'],
     'what is on screen is at least as new as the file',
   )
+})
+
+test('clicking a tab whose agent is starting paints the file before the switch answers', async () => {
+  // The path the user actually takes. `reloadActiveSession` was covered above,
+  // but a tab click enters through `switchSession`, which clears the transcript
+  // and binds the runtime in one action -- a different place for the paint to be
+  // missing. The switch promise is held, so anything on screen is from the file.
+  useAppStore.setState({
+    piStatus: 'running',
+    sessionState: null,
+    switchingToSessionFile: null,
+    messages: [],
+    sessionRuntimes: {},
+  })
+  switchGate = gate()
+  // The engine's answer is held too: with it open, `from engine` could land
+  // before the assertion and the test would be measuring the refetch, not the
+  // paint.
+  messagesGate = gate()
+  fileMessages = [
+    { id: 'm1', role: 'user', content: [{ type: 'text', text: 'seen on disk' }], timestamp: 1 },
+  ]
+
+  // A path no earlier test warmed: the cache is module-level and a hit there
+  // paints first, which would hide whether the FILE path works.
+  const COLD = '/home/user/.pi/agent/sessions/--tmp-one--/cold-start.jsonl'
+  const switching = useAppStore.getState().switchSession(COLD, WORKSPACE.path)
+  // Let the coalescing timer and the file read run, but not the switch itself.
+  await settle()
+
+  assert.deepEqual(
+    useAppStore.getState().messages.map((message) => message.content),
+    ['seen on disk'],
+    'the transcript must be on screen while the agent is still starting',
+  )
+
+  switchGate.release()
+  messagesGate.release()
+  await switching
 })
