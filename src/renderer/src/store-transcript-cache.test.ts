@@ -363,3 +363,127 @@ test('a turn in a session keeps its transcript, so cycling back paints before th
   await back
   await settle()
 })
+
+/**
+ * The user's complaint: having read a reply, switching away and back shows a
+ * transcript that stops short of it.
+ *
+ * The cache was written only by a completed fetch. Anything the view committed
+ * afterwards -- the answer that arrived while reading -- was never in the copy
+ * painted on the way back, so the paint showed a conversation that was behind
+ * what had already been seen.
+ */
+test('an answer committed on screen is in the transcript painted on return', async () => {
+  await warm(SESSION, 'first')
+
+  // Read a turn in SESSION the way the event stream delivers it. This happens
+  // while SESSION is the chat on screen, which is where the user read it.
+  useAppStore.getState().handlePiEvent({
+    type: 'message_end',
+    message: { role: 'assistant', content: [{ type: 'text', text: 'answer already read' }] },
+  } as never)
+  assert.ok(
+    useAppStore.getState().messages.some((message) => message.content === 'answer already read'),
+    'the turn must be in the live transcript',
+  )
+
+  // Leave for another session, then come back with the engine held, so only a
+  // cache paint can fill the chat in the window under test.
+  await warm(OTHER_SESSION, 'second')
+  messagesGate = gate()
+  const back = useAppStore.getState().switchSession(SESSION, WORKSPACE.path)
+  await new Promise((resolve) => setTimeout(resolve, 80))
+
+  const painted = useAppStore.getState().messages.map((message) => message.content)
+  assert.ok(
+    painted.includes('answer already read'),
+    `the paint must show what was already read; got ${JSON.stringify(painted)}`,
+  )
+  messagesGate.release()
+  await back
+  await settle()
+})
+
+/**
+ * The other half of the complaint: a turn still writing when the chat was left.
+ *
+ * Its text lives only in the streaming slots, which every switch resets, and the
+ * engine cannot supply it either -- Pi stores a message only once whole. So the
+ * chat came back showing the transcript minus the paragraph that was on screen a
+ * moment ago.
+ */
+test('a half-written turn is on screen again when the chat is reopened', async () => {
+  await warm(SESSION, 'first')
+  await warm(OTHER_SESSION, 'second')
+
+  // Come back to SESSION and start writing, the way the event stream does.
+  await useAppStore.getState().switchSession(SESSION, WORKSPACE.path)
+  await settle()
+  useAppStore.getState().handlePiEvent({
+    type: 'message_update',
+    assistantMessageEvent: { type: 'text_delta', delta: 'half a sent' },
+  } as never)
+  assert.equal(useAppStore.getState().streamingContent, 'half a sent')
+
+  // Its runtime is still working, which is what makes the paragraph worth
+  // restoring rather than waiting for the committed answer.
+  useAppStore.setState({
+    sessionRuntimes: {
+      rt: {
+        runtimeId: 'rt', workspaceId: WORKSPACE.id, sessionPath: SESSION, sessionId: 'id',
+        activity: 'working', active: false, status: 'running', pid: 1, error: null,
+      },
+    },
+  })
+
+  // Leave, then come back with the engine held.
+  await useAppStore.getState().switchSession(OTHER_SESSION, WORKSPACE.path)
+  await settle()
+  assert.equal(useAppStore.getState().streamingContent, '', 'leaving must clear the slots')
+
+  messagesGate = gate()
+  const back = useAppStore.getState().switchSession(SESSION, WORKSPACE.path)
+  await new Promise((resolve) => setTimeout(resolve, 80))
+
+  assert.equal(
+    useAppStore.getState().streamingContent,
+    'half a sent',
+    'the half-written paragraph must be back on screen before the refetch answers',
+  )
+  assert.equal(useAppStore.getState().isStreaming, true, 'the chat is still mid-turn')
+  messagesGate.release()
+  await back
+  await settle()
+})
+
+test('a turn that ended while the chat was away is not restored over its answer', async () => {
+  await warm(SESSION, 'first')
+
+  useAppStore.getState().handlePiEvent({
+    type: 'message_update',
+    assistantMessageEvent: { type: 'text_delta', delta: 'partial' },
+  } as never)
+
+  // Leave while writing, but the runtime finishes before the chat comes back.
+  await warm(OTHER_SESSION, 'second')
+  useAppStore.setState({
+    sessionRuntimes: {
+      rt: {
+        runtimeId: 'rt', workspaceId: WORKSPACE.id, sessionPath: SESSION, sessionId: 'id',
+        activity: 'completed', active: false, status: 'running', pid: 1, error: null,
+      },
+    },
+  })
+  messagesGate = gate()
+  const back = useAppStore.getState().switchSession(SESSION, WORKSPACE.path)
+  await new Promise((resolve) => setTimeout(resolve, 80))
+
+  assert.equal(
+    useAppStore.getState().streamingContent,
+    '',
+    'a finished turn must not revive its stale fragment above the committed answer',
+  )
+  messagesGate.release()
+  await back
+  await settle()
+})

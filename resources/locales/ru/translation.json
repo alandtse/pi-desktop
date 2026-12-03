@@ -130,6 +130,10 @@
       "editAndResend": "Изменить и отправить",
       "stopped": "Остановлено"
     },
+    "newBelow_one": "Ниже {{count}} новое сообщение",
+    "newBelow_few": "Ниже {{count}} новых сообщения",
+    "newBelow_many": "Ниже {{count}} новых сообщений",
+    "newBelow_other": "Ниже {{count}} новых сообщения",
     "nextSteps": {
       "title": "Предлагаемые шаги"
     },

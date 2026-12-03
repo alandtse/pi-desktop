@@ -124,7 +124,7 @@ export function ChatPanel(): React.JSX.Element {
   // decides whether chat is on screen. Without it the scroll hook never sees
   // the hidden→shown edge and cannot re-anchor the reading position.
   const chatVisible = useChatVisible()
-  const { scrollRef, onScroll, atBottom, scrollToBottom } = useChatScroll(chatVisible, composerPadPx)
+  const { scrollRef, onScroll, atBottom, scrollToBottom, unseenBelow } = useChatScroll(chatVisible, composerPadPx)
 
   // In-conversation search (Ctrl/Cmd+F while in chat). The nonce bumps on every
   // press so re-triggering refocuses/selects the already-open input.
@@ -510,12 +510,20 @@ export function ChatPanel(): React.JSX.Element {
                   {!isEmptyChat && !atBottom && (
                     <button
                       onClick={scrollToBottom}
-                      className="absolute left-1/2 z-20 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border-strong bg-card/90 text-secondary shadow-lg shadow-black/30 backdrop-blur transition-colors hover:bg-elevated hover:text-primary"
+                      className={clsx(
+                        'absolute left-1/2 z-20 flex -translate-x-1/2 items-center justify-center rounded-full border border-border-strong bg-card/90 text-secondary shadow-lg shadow-black/30 backdrop-blur transition-colors hover:bg-elevated hover:text-primary',
+                        unseenBelow > 0 ? 'h-8 gap-1.5 px-3' : 'h-8 w-8',
+                      )}
                       style={{ bottom: composerPadPx + 12 }}
                       title={t('chat.scrollToBottom')}
                       aria-label={t('chat.scrollToBottom')}
                     >
                       <ChevronDown size={16} />
+                      {unseenBelow > 0 && (
+                        <span className="text-[11px] font-medium tabular-nums">
+                          {t('chat.newBelow', { count: unseenBelow })}
+                        </span>
+                      )}
                     </button>
                   )}
 

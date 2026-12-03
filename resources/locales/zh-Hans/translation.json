@@ -127,6 +127,7 @@
       "editAndResend": "编辑并重新发送",
       "stopped": "已停止"
     },
+    "newBelow_other": "下方有 {{count}} 条新内容",
     "nextSteps": {
       "title": "建议的后续步骤"
     },

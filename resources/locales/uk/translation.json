@@ -130,6 +130,10 @@
       "editAndResend": "Змінити й надіслати",
       "stopped": "Зупинено"
     },
+    "newBelow_one": "Нижче {{count}} нове повідомлення",
+    "newBelow_few": "Нижче {{count}} нові повідомлення",
+    "newBelow_many": "Нижче {{count}} нових повідомлень",
+    "newBelow_other": "Нижче {{count}} нових повідомлення",
     "nextSteps": {
       "title": "Пропоновані кроки"
     },

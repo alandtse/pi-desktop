@@ -128,6 +128,8 @@
       "editAndResend": "Edit & resend",
       "stopped": "Stopped"
     },
+    "newBelow_one": "{{count}} new reply below",
+    "newBelow_other": "{{count}} new replies below",
     "nextSteps": {
       "title": "Suggested next steps"
     },

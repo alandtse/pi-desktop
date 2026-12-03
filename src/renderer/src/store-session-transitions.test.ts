@@ -3603,8 +3603,11 @@ test('a turn in a session keeps its transcript for painting, and still refetches
   const painted = useAppStore.getState().messages
   assert.deepEqual(
     painted.map((message) => message.content),
-    ['hello'],
-    'the kept transcript must paint before the refetch answers',
+    // The answer the user just read is part of what paints. It used to be
+    // omitted -- the cache held only the last fetch -- which is the reported
+    // "my reply is gone when I come back" bug.
+    ['hello', 'hi'],
+    'the kept transcript must paint before the refetch answers, including the turn that just ended',
   )
   // The transcript is marked loading rather than presented as settled, so the
   // chat shows its progress while the authoritative answer is on the way.

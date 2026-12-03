@@ -752,7 +752,12 @@ interface AppActions {
   // Messages
   addMessage: (message: DisplayMessage) => void
   setMessages: (messages: DisplayMessage[]) => void
-  clearMessages: () => void
+  /**
+   * Tears down the chat context. `leaving` names the chat being left when the
+   * caller has already cleared `sessionState` (the switch paths do, so the
+   * destination can be keyed from the first frame); omit it otherwise.
+   */
+  clearMessages: (leaving?: string | null) => void
   recordPrompt: (text: string) => void
 
   // Prompts
@@ -1202,6 +1207,126 @@ function markTranscriptStale(sessionPath: string | null | undefined): void {
 }
 
 /**
+ * Record the transcript on screen as the session's latest known state.
+ *
+ * The cache used to be written only by a completed fetch, so everything the
+ * view committed afterwards -- the answer that arrived, its thinking, the tool
+ * results that settled -- was missing from the copy painted on the way back.
+ * Switching away and back therefore showed a conversation that stopped short of
+ * what had already been read.
+ *
+ * Only an existing entry is refreshed. A transcript that was never fetched has
+ * no Pi-reported total to validate against, and inventing one from the UI's
+ * message count would let the probe accept a truncated view as current. Such a
+ * session keeps its original behaviour: a fetch, then an entry.
+ *
+ * The entry is left stale on purpose. The live view is current as far as this
+ * window knows, but the Pi may already hold more (a background turn, a
+ * compaction notice), so the switch must still revalidate -- it just no longer
+ * has to wait to show something truthful.
+ */
+function rememberLiveTranscript(sessionPath: string | null | undefined, messages: DisplayMessage[]): void {
+  if (!sessionPath || messages.length === 0) return
+  const entry = transcriptCache.get(transcriptKey(sessionPath))
+  if (!entry) return
+  entry.messages = messages
+  entry.chars = messages.reduce((sum, message) => sum + messageChars(message), 0)
+  entry.stale = true
+}
+
+/**
+ * The turn a chat was still writing when it was left.
+ *
+ * A committed message is in `messages` and so survives a switch, but a turn in
+ * flight is not: its text lives only in the three streaming slots, which every
+ * switch path resets. Coming back therefore showed the transcript *minus* the
+ * paragraph that was half written on screen a moment ago -- and the refetch
+ * cannot supply it either, because Pi only stores a message once it is whole.
+ *
+ * Captured at the one place every leave path funnels through (`clearMessages`),
+ * so no switch can forget it, and restored by the switch that reopens the chat.
+ */
+interface CapturedTurn {
+  content: string
+  thinking: string
+  toolCalls: Map<string, StreamingToolCall>
+  capturedAt: number
+}
+/**
+ * Bounded and expiring: a chat left mid-turn and never returned to must not pin
+ * a half-written answer for the life of the process. The TTL is generous because
+ * the capture is small and the cost of missing it is the bug above.
+ */
+const liveTurns = new Map<string, CapturedTurn>()
+const MAX_LIVE_TURNS = 16
+const LIVE_TURN_TTL_MS = 10 * 60 * 1000
+
+/** Record the streaming slots of the chat being left, if it was mid-turn. */
+function captureLiveTurn(
+  sessionPath: string | null | undefined,
+  state: Pick<AppState, 'isStreaming' | 'streamingContent' | 'streamingThinking' | 'streamingToolCalls'>
+): void {
+  if (!sessionPath) return
+  const key = transcriptKey(sessionPath)
+  const { streamingContent, streamingThinking, streamingToolCalls } = state
+  // Nothing written yet (a turn that has only started) is not worth showing, and
+  // an empty capture must not overwrite one that did write something.
+  if (!state.isStreaming || (streamingContent === '' && streamingThinking === '' && streamingToolCalls.size === 0)) {
+    liveTurns.delete(key)
+    return
+  }
+  liveTurns.delete(key)
+  liveTurns.set(key, {
+    content: streamingContent,
+    thinking: streamingThinking,
+    toolCalls: new Map(streamingToolCalls),
+    capturedAt: Date.now(),
+  })
+  while (liveTurns.size > MAX_LIVE_TURNS) {
+    const oldest = liveTurns.keys().next()
+    if (oldest.done) break
+    liveTurns.delete(oldest.value)
+  }
+}
+
+/**
+ * The turn captured for a session when it was left, if it is still worth
+ * showing.
+ *
+ * A runtime snapshot that says the session is not working is authoritative: the
+ * turn ended while the chat was away, its answer is in the session file, and the
+ * refetch this switch already started will bring it. Restoring a captured
+ * fragment then would show a half paragraph above the finished one, so the
+ * capture is dropped instead.
+ */
+function restoreLiveTurn(
+  sessionPath: string | null | undefined,
+  runtimes: Record<string, SessionRuntimeInfo>
+): CapturedTurn | undefined {
+  if (!sessionPath) return undefined
+  const key = transcriptKey(sessionPath)
+  const captured = liveTurns.get(key)
+  if (!captured) return undefined
+  if (Date.now() - captured.capturedAt > LIVE_TURN_TTL_MS) {
+    liveTurns.delete(key)
+    return undefined
+  }
+  const runtime = Object.values(runtimes).find(
+    (candidate) => candidate.sessionPath && pathsEqual(candidate.sessionPath, sessionPath)
+  )
+  if (runtime && runtime.activity !== 'working' && runtime.activity !== 'needs-approval') {
+    liveTurns.delete(key)
+    return undefined
+  }
+  return captured
+}
+
+/** Forget a captured turn: its answer has been committed or the chat was reset. */
+function forgetLiveTurn(sessionPath: string | null | undefined): void {
+  if (sessionPath) liveTurns.delete(transcriptKey(sessionPath))
+}
+
+/**
  * The cached transcript for a session, or undefined when it holds nothing worth
  * painting.
  *
@@ -1248,6 +1373,37 @@ function paintCachedTranscript(
   const cached = cachedMessagesFor(sessionPath)
   if (!cached) return false
   set({ messages: cached, promptHistory: promptHistoryFrom(cached) })
+  return true
+}
+
+/**
+ * Put the turn a chat was still writing back on screen when it is reopened.
+ *
+ * The captured text is not a message: it is the half-written paragraph that sat
+ * under the last committed one, and it belongs in the streaming slots so the
+ * same bubble renders it and the deltas that arrive next continue from its end.
+ * Restoring it as a fake message instead would survive the real answer's commit
+ * as a duplicate.
+ *
+ * Only a chat that is still working gets it back. The runtime snapshot is read
+ * here rather than trusted from the capture, because a turn can end while the
+ * chat is closed -- and then the answer is already in the session, so the
+ * refetch this switch started will render it properly.
+ */
+function restoreLiveTurnInto(
+  sessionPath: string | null | undefined,
+  runtimes: Record<string, SessionRuntimeInfo>,
+  set: (partial: Partial<AppState>) => void
+): boolean {
+  const captured = restoreLiveTurn(sessionPath, runtimes)
+  if (!captured) return false
+  set({
+    isStreaming: true,
+    reattachedMidTurn: false,
+    streamingContent: captured.content,
+    streamingThinking: captured.thinking,
+    streamingToolCalls: captured.toolCalls,
+  })
   return true
 }
 let sessionStateRequestId = 0
@@ -2514,6 +2670,7 @@ export const useAppStore = create<AppState & AppActions>((set, get) => ({
       // spinner for the whole history load. Paint the conversation we already
       // hold for that session first: switchSession below revalidates it.
       paintCachedTranscript(sessionPath, get().activeRemoteRef, set, get().messages)
+      restoreLiveTurnInto(sessionPath, get().sessionRuntimes, set)
       // switchSession leaves the composer keyed to the chat being LEFT until its
       // click-coalescing window closes (~40 ms). Record the target as soon as
       // there is a transcript to attribute to it, so a draft typed during the
@@ -2612,9 +2769,15 @@ export const useAppStore = create<AppState & AppActions>((set, get) => ({
   // Tears down the whole chat context. The turn being left behind ends with it,
   // so its streaming state and queue counters go too — otherwise the newly
   // loaded session inherits a stuck spinner and a stale "queued steers" badge.
-  clearMessages: () => {
+  clearMessages: (leaving) => {
     historyLoadId += 1
     historyLoadingRuntime = null
+    // Capture the turn the chat being left was still writing, before the slots
+    // that hold it are cleared. Every leave path funnels through here, which is
+    // why the capture lives here rather than in each of them. `leaving` is
+    // supplied by callers that null `sessionState` before calling, because
+    // `switchingToSessionFile` by then names the destination, not the source.
+    captureLiveTurn(leaving ?? get().sessionState?.sessionFile, get())
     set({
       messages: [],
       // promptHistory is recomputed from the new transcript by whoever loads it.
@@ -3202,6 +3365,9 @@ export const useAppStore = create<AppState & AppActions>((set, get) => ({
 
     const run = async (): Promise<void> => {
       if (gen !== sessionLoadGeneration || pendingSwitchPath !== path) return
+      // The chat being left, read before the set() below replaces both fields
+      // that name it. clearMessages needs it to capture a half-written turn.
+      const leavingSession = get().sessionState?.sessionFile ?? null
       try {
         // Binding a different session is safe: its Pi process continues in the
         // background. Render the new target immediately; only hydration waits.
@@ -3231,12 +3397,17 @@ export const useAppStore = create<AppState & AppActions>((set, get) => ({
           extensionUiRequest: null,
           todoState: null,
         })
-        get().clearMessages()
+        get().clearMessages(leavingSession)
         // Paint the transcript we already hold BEFORE binding the runtime. The
         // cache used to be consulted inside reloadActiveSession, which only runs
         // after this round-trip answers — so a cached chat still showed a spinner
         // for the whole bind, and switching felt as slow as a cold load.
         paintCachedTranscript(path, get().activeRemoteRef, set, get().messages)
+        // The paragraph this chat was still writing when it was left goes back
+        // into the streaming slots, so the chat looks exactly as it was rather
+        // than as of its last committed message. Only a chat whose runtime is
+        // still working gets it; see restoreLiveTurn.
+        restoreLiveTurnInto(path, get().sessionRuntimes, set)
         const result = await window.piDesktop.session.switch(path, projectPath) as SessionRuntimeInfo | { success?: boolean; error?: string } | null
         if (gen !== sessionLoadGeneration) return
         if (result && 'success' in result && result.success === false) {
@@ -4245,6 +4416,12 @@ export const useAppStore = create<AppState & AppActions>((set, get) => ({
         // session that had run a turn refetch from cold on the next switch.
         markTranscriptStale(get().sessionState?.sessionFile)
         handleTurnComplete(set, endedMessage, false)
+        // The turn is now in the live transcript, and that transcript is what
+        // the user has read. Record it, so the paint on the way back shows this
+        // answer instead of the conversation as of the last fetch.
+        rememberLiveTranscript(get().sessionState?.sessionFile, get().messages)
+        // Its text is committed, so the captured fragment would be a duplicate.
+        forgetLiveTurn(get().sessionState?.sessionFile)
         // turn_end re-delivers the same message, so errors surface only here.
         const turnError = turnErrorText(endedMessage)
         turnFailed = turnError !== null
@@ -5103,6 +5280,9 @@ export const useAppStore = create<AppState & AppActions>((set, get) => ({
       // the clear so switching back reads as instant instead of as a spinner.
       paintCachedTranscript(projectedSessionPath, null, set, get().messages)
       showActiveProjectTab(get, set)
+      // The project tab is reopening the chat that was left here, so its
+      // half-written paragraph belongs back on screen too.
+      restoreLiveTurnInto(projectedSessionPath, get().sessionRuntimes, set)
       void window.piDesktop.ui.flushPendingPrompts(workspace.id)
       scheduleSessionListRefresh(get)
       if (!live && options?.awaitingSession !== true) {

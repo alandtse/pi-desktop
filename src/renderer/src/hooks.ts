@@ -366,6 +366,15 @@ export function useChatScroll(active: boolean, bottomPadPx: number): {
   onScroll: () => void
   atBottom: boolean
   scrollToBottom: () => void
+  /**
+   * Messages that arrived below the viewport since the reader scrolled up.
+   *
+   * A chat that keeps writing while they read further back is not obviously
+   * doing so: the new text lands off screen. Counting it tells them there is
+   * something to go back to, which is the difference between "the answer
+   * vanished" and "the answer is below". Resets when they reach the bottom.
+   */
+  unseenBelow: number
 } {
   const ref = useRef<HTMLDivElement>(null)
   const autoScroll = useAppStore(
@@ -401,6 +410,7 @@ export function useChatScroll(active: boolean, bottomPadPx: number): {
   // layout effect to decide whether streamed content should keep following.
   const [atBottom, setAtBottom] = useState(true)
   const atBottomRef = useRef(true)
+  const [unseenBelow, setUnseenBelow] = useState(0)
 
   // Recompute at-bottom from the live DOM and publish it to both the ref and the
   // button state (setState no-ops when unchanged, so this is cheap to call often).
@@ -418,6 +428,7 @@ export function useChatScroll(active: boolean, bottomPadPx: number): {
     el.scrollTop = el.scrollHeight
     atBottomRef.current = true
     setAtBottom(true)
+    setUnseenBelow(0)
   }, [])
 
   const onScroll = useCallback(() => {
@@ -433,6 +444,8 @@ export function useChatScroll(active: boolean, bottomPadPx: number): {
     const next = scrollable - el.scrollTop <= AT_BOTTOM_THRESHOLD
     atBottomRef.current = next
     setAtBottom(next)
+    // Reaching the bottom means there is nothing left below to announce.
+    if (next) setUnseenBelow(0)
   }, [])
 
   useLayoutEffect(() => {
@@ -441,6 +454,13 @@ export function useChatScroll(active: boolean, bottomPadPx: number): {
     // Did content actually grow (new message or streamed text)? Tracked even
     // while hidden so re-showing the panel isn't mistaken for new content.
     const messagesGrew = messages.length > prevMsgCount.current
+    // Anything appended while the reader is scrolled up is off screen. Counting
+    // it is what lets the jump-to-bottom chip say there is something to see,
+    // rather than only offering a direction.
+    const appended = messages.length - prevMsgCount.current
+    if (appended > 0 && atBottomRef.current === false && activeSession.current !== null) {
+      setUnseenBelow((count) => count + appended)
+    }
     // A taller composer (a banner or a multi-line draft) raises the bottom
     // padding; without following it the newest lines slide under the composer.
     const grew =
@@ -525,7 +545,7 @@ export function useChatScroll(active: boolean, bottomPadPx: number): {
     syncAtBottom()
   }, [active, sessionId, messages, streamSize, bottomPadPx, scrollBottomNonce, autoScroll, syncAtBottom])
 
-  return { scrollRef: ref, onScroll, atBottom, scrollToBottom }
+  return { scrollRef: ref, onScroll, atBottom, scrollToBottom, unseenBelow }
 }
 
 /**
