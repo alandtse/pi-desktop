@@ -168,7 +168,8 @@
     },
     "sendButton": {
       "ariaLabel": "Send message",
-      "titleWithShortcut": "Send (Enter)"
+      "titleWithShortcut": "Send (Enter)",
+      "waitingForAgent": "Waiting for {{agent}} to start"
     },
     "sendQueue": {
       "count_one": "{{count}} queued",

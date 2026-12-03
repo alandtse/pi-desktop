@@ -176,7 +176,8 @@
     },
     "sendButton": {
       "ariaLabel": "Надіслати повідомлення",
-      "titleWithShortcut": "Надіслати (Enter)"
+      "titleWithShortcut": "Надіслати (Enter)",
+      "waitingForAgent": "Очікування запуску {{agent}}"
     },
     "sendQueue": {
       "count_one": "У черзі: {{count}}",

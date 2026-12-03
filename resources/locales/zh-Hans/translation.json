@@ -164,7 +164,8 @@
     },
     "sendButton": {
       "ariaLabel": "发送消息",
-      "titleWithShortcut": "发送（Enter）"
+      "titleWithShortcut": "发送（Enter）",
+      "waitingForAgent": "正在等待 {{agent}} 启动"
     },
     "sendQueue": {
       "count_other": "{{count}} 条排队中",

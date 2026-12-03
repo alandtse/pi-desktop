@@ -12,6 +12,7 @@ import {
 } from '../session-paths'
 import { pathGroupKey as workspaceMatchKey, pathsEqual } from '../../shared/path-compare'
 import { readSessionMetadataCached } from '../session-metadata'
+import { messagesFromSessionFile } from '../session-file-messages'
 import { engineProjectSessionDirs, findLatestProjectSession } from '../latest-project-session'
 import { getConfiguredEngineKind } from '../pi-rpc-manager'
 import { readForkPointsCached } from '../omp-fork-points'
@@ -280,6 +281,21 @@ export function registerSessionHandlers(ctx: IpcContext): void {
     const pi = workspaceManager.getActivePiManager()
     if (!pi || pi.getStatus().status !== 'running') return null
     return readRuntimeMessages(workspaceManager, pi)
+  })
+
+  /**
+   * The transcript a session file already holds.
+   *
+   * Deliberately separate from SESSION_GET_MESSAGES: that one asks the agent and
+   * returns null when no process is running, and a chat whose process is still
+   * starting is exactly the case this serves. The renderer calls it while a
+   * start is in flight, then the agent's own answer replaces it once ready --
+   * the file is the same history, just read from disk.
+   */
+  ipcMain.handle(IPC_CHANNELS.SESSION_FILE_MESSAGES, async (event, sessionPath: unknown) => {
+    assertTrustedSender(event)
+    if (!isString(sessionPath) || sessionPath === '') return null
+    return messagesFromSessionFile(sessionPath)
   })
 
   ipcMain.handle(IPC_CHANNELS.SESSION_GET_STATS, async () => {

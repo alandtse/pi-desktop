@@ -53,6 +53,16 @@ export const IPC_CHANNELS = {
   SESSION_INTERRUPTED_CHATS: 'session:interrupted-chats',
   SESSION_GET_STATE: 'session:get-state',
   SESSION_GET_MESSAGES: 'session:get-messages',
+  /**
+   * The transcript of a session FILE, with no agent involved.
+   *
+   * `SESSION_GET_MESSAGES` asks a running Pi and returns null when there is
+   * none, which is why a chat whose process is still starting had nothing to
+   * show. Pi writes each message to the session JSONL as it commits, so the
+   * conversation is on disk regardless; this reads it back in the same shape,
+   * which lets a starting chat show what it already holds instead of a spinner.
+   */
+  SESSION_FILE_MESSAGES: 'session:file-messages',
   SESSION_GET_STATS: 'session:get-stats',
   SESSION_SET_NAME: 'session:set-name',
   SESSION_EXPORT_HTML: 'session:export-html',

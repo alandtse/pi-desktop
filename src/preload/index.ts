@@ -176,6 +176,8 @@ interface PiDesktopAPI {
     interruptedChats(): Promise<string[]>
     getState(): Promise<unknown>
     getMessages(): Promise<unknown>
+    /** A session file's transcript, readable before any agent is running. */
+    getFileMessages(sessionPath: string): Promise<unknown>
     getStats(): Promise<unknown>
     setName(name: string): Promise<unknown>
     exportHtml(outputPath?: string): Promise<unknown>
@@ -645,6 +647,7 @@ const api: PiDesktopAPI = {
     interruptedChats: () => ipcRenderer.invoke(IPC_CHANNELS.SESSION_INTERRUPTED_CHATS),
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.SESSION_GET_STATE),
     getMessages: () => ipcRenderer.invoke(IPC_CHANNELS.SESSION_GET_MESSAGES),
+    getFileMessages: (sessionPath: string) => ipcRenderer.invoke(IPC_CHANNELS.SESSION_FILE_MESSAGES, sessionPath),
     getStats: () => ipcRenderer.invoke(IPC_CHANNELS.SESSION_GET_STATS),
     setName: (name) => ipcRenderer.invoke(IPC_CHANNELS.SESSION_SET_NAME, name),
     exportHtml: (outputPath) => ipcRenderer.invoke(IPC_CHANNELS.SESSION_EXPORT_HTML, outputPath),

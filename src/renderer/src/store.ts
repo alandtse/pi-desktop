@@ -1390,6 +1390,52 @@ function paintCachedTranscript(
  * chat is closed -- and then the answer is already in the session, so the
  * refetch this switch started will render it properly.
  */
+/**
+ * Paint a session's transcript from its file, so a chat whose agent is still
+ * starting shows the conversation instead of a spinner.
+ *
+ * The file is read in one IPC call and parsed through the same chunked path the
+ * agent's answer takes, so both sources produce identical messages. Nothing is
+ * cached here: the cache is keyed to a count the agent reported, and an entry
+ * invented from a file read would look current to the skip-the-fetch probe.
+ *
+ * Returns true when a transcript was painted.
+ */
+async function paintFromSessionFile(
+  set: ZustandSet,
+  get: StoreGet,
+  sessionPath: string
+): Promise<boolean> {
+  const gen = sessionLoadGeneration
+  const workspaceId = get().activeWorkspace?.id
+  const painted = get().messages.length
+  // Only fill an empty chat. When something is already on screen it is either a
+  // cached transcript or a live turn, and either is newer than or equal to the
+  // file; replacing it mid-read is how a scroll position gets thrown away.
+  if (painted > 0) return false
+  let raw: unknown
+  try {
+    raw = await window.piDesktop.session.getFileMessages(sessionPath)
+  } catch {
+    return false
+  }
+  if (!Array.isArray(raw) || raw.length === 0) return false
+  // The chat the read was for can have been left in the meantime.
+  if (gen !== sessionLoadGeneration || workspaceId !== get().activeWorkspace?.id) return false
+  if (get().messages.length > 0) return false
+  const messages = await parseMessagesChunked(raw, gen)
+  if (messages === null || gen !== sessionLoadGeneration) return false
+  if (get().messages.length > 0) return false
+  set({
+    messages,
+    sessionLoading: false,
+    todoState: todoFromMessages(messages),
+    promptHistory: promptHistoryFrom(messages),
+    activeChatKey: localQueueKey(sessionPath, get().activeSessionRuntimeId),
+  })
+  return true
+}
+
 function restoreLiveTurnInto(
   sessionPath: string | null | undefined,
   runtimes: Record<string, SessionRuntimeInfo>,
@@ -3408,6 +3454,10 @@ export const useAppStore = create<AppState & AppActions>((set, get) => ({
         // than as of its last committed message. Only a chat whose runtime is
         // still working gets it; see restoreLiveTurn.
         restoreLiveTurnInto(path, get().sessionRuntimes, set)
+        // Nothing cached and no agent yet: read the session file. Without this a
+        // chat whose process is still starting showed a spinner for a
+        // conversation that was already on disk.
+        if (get().messages.length === 0) await paintFromSessionFile(set, get, path)
         const result = await window.piDesktop.session.switch(path, projectPath) as SessionRuntimeInfo | { success?: boolean; error?: string } | null
         if (gen !== sessionLoadGeneration) return
         if (result && 'success' in result && result.success === false) {
@@ -3467,7 +3517,21 @@ export const useAppStore = create<AppState & AppActions>((set, get) => ({
     // A runtime that has not finished starting cannot answer get_messages —
     // its 'running' event re-runs this. Ending the loading state here would
     // flash the empty new-session view between the click and startup.
-    if (get().piStatus !== 'running') return
+    //
+    // The transcript is still available without it: Pi writes each message to
+    // the session file as it commits, so a starting chat can show the history it
+    // already holds instead of a spinner. That is the difference between a
+    // restart reading as "the conversation is gone" and reading as "it is here,
+    // the composer is not ready yet".
+    if (get().piStatus !== 'running') {
+      const pending = get().switchingToSessionFile ?? get().sessionState?.sessionFile
+      // A remote chat's transcript lives on the other machine; only a local file
+      // can be read here. The paint only ends the loading state when it found
+      // something: a chat with no history yet keeps its spinner rather than
+      // flashing the empty new-session view before startup finishes.
+      if (pending && !get().activeRemoteRef) await paintFromSessionFile(set, get, pending)
+      return
+    }
 
     const loadId = ++historyLoadId
     const runtimeId = get().activeSessionRuntimeId

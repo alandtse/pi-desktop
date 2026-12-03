@@ -428,9 +428,6 @@ export function ChatInput({ dropZoneRef }: ChatInputProps): React.JSX.Element {
       owner.submitting = false
     }
   }, [owner, ownsComposer, submitDraft, scopeKey, cancelDictation, recordPrompt, resetComposer, updateAttachments, saveDraft])
-  const handleSend = useCallback((message: string) => { void submit(message, 'send') }, [submit])
-  const handleSendNow = useCallback((message: string) => { void submit(message, 'send-now') }, [submit])
-
   // Put a queued message back in the composer to change it. Text already in
   // the box stays after it, and files merge, so nothing typed is lost.
   const editQueuedPrompt = useCallback(
@@ -548,6 +545,11 @@ export function ChatInput({ dropZoneRef }: ChatInputProps): React.JSX.Element {
   const allowDraftWhileStarting = composer.allowDraftWhileStarting ?? false
   const isStarting = !composer.remoteLabel && session.models.status === 'starting'
   const isDisabled = !active || (!allowDraftWhileStarting && (composer.loading || isStarting)) || (!composer.remoteLabel && session.models.status === 'error')
+  // Typing is allowed while the agent starts so the user can plan; submitting is
+  // not, because `sendPrompt` would either start a second run or hold the text in
+  // a queue they cannot see. Greying the submit key says which half is ready
+  // without taking the input away.
+  const sendBlocked = isStarting && !composer.remoteLabel
 
   useLayoutEffect(() => {
     const textarea = textareaRef.current
@@ -671,12 +673,23 @@ export function ChatInput({ dropZoneRef }: ChatInputProps): React.JSX.Element {
     updateAttachments(attachmentsRef.current.filter((_, i) => i !== index))
   }, [updateAttachments])
 
-  useChatKeyboard(handleSend, handleSendNow, textareaRef, {
-    active,
-    streaming: isStreaming,
-    escape: composer.escape,
-    onEscape: composer.escape === 'hide' ? () => { void composer.hide?.() } : handleAbort,
-  })
+  const submitOrDefer = useCallback((message: string, intent: 'send' | 'send-now') => {
+    // The same gate the button uses. Without it Enter bypasses the greyed key and
+    // the prompt goes out while the agent is still starting.
+    if (sendBlocked) return
+    void submit(message, intent)
+  }, [sendBlocked, submit])
+  useChatKeyboard(
+    (message) => submitOrDefer(message, 'send'),
+    (message) => submitOrDefer(message, 'send-now'),
+    textareaRef,
+    {
+      active,
+      streaming: isStreaming,
+      escape: composer.escape,
+      onEscape: composer.escape === 'hide' ? () => { void composer.hide?.() } : handleAbort,
+    }
+  )
 
   return (
     <div className={clsx('pointer-events-none mx-auto w-full px-4', composerColumn)}>
@@ -1012,11 +1025,11 @@ export function ChatInput({ dropZoneRef }: ChatInputProps): React.JSX.Element {
             ) : (
               <button
                 onClick={() => {
-                  handleSend(textareaRef.current?.value ?? '')
+                  submitOrDefer(textareaRef.current?.value ?? '', 'send')
                 }}
-                disabled={isDisabled || isReadingAttachments}
+                disabled={isDisabled || isReadingAttachments || sendBlocked}
                 className="hover:bg-highlight-strong flex items-center justify-center rounded-lg p-1.5 text-dim hover:text-secondary transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                title={t('chat.sendButton.titleWithShortcut')}
+                title={sendBlocked ? t('chat.sendButton.waitingForAgent', { agent: engineLabel }) : t('chat.sendButton.titleWithShortcut')}
                 aria-label={t('chat.sendButton.ariaLabel')}
               >
                 <CornerDownLeft size={16} />

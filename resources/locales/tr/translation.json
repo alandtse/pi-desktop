@@ -128,6 +128,8 @@
       "editAndResend": "Düzenle ve yeniden gönder",
       "stopped": "Durduruldu"
     },
+    "newBelow_one": "",
+    "newBelow_other": "",
     "nextSteps": {
       "title": "Önerilen sonraki adımlar"
     },
@@ -166,7 +168,8 @@
     },
     "sendButton": {
       "ariaLabel": "Mesaj gönder",
-      "titleWithShortcut": "Gönder (Enter)"
+      "titleWithShortcut": "Gönder (Enter)",
+      "waitingForAgent": ""
     },
     "sendQueue": {
       "count_one": "Kuyrukta {{count}} mesaj",

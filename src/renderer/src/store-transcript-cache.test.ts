@@ -43,6 +43,9 @@ function gate(): { wait: Promise<void>; release: () => void } {
 /** What the engine says its session file is; the switch stub sets it. */
 let engineSessionFile: string | null = null
 
+/** What a session file holds; the file reader stub returns it. */
+let fileMessages: unknown[] = []
+
 let useAppStore: typeof import('./store')['useAppStore']
 let switchGate = gate()
 let messagesGate = gate()
@@ -86,6 +89,9 @@ before(async () => {
             data: { messageCount: 1, sessionFile: engineSessionFile },
           }),
           getStats: async () => ({ success: true, data: null }),
+          // No agent: the transcript a starting chat shows comes from the file.
+          // Tests opt in with fileMessages.
+          getFileMessages: async () => fileMessages,
           getMessages: async () => {
             await messagesGate.wait
             return {
@@ -147,6 +153,7 @@ beforeEach(async () => {
   lookupGate.release()
   remoteRows = []
   engineSessionFile = null
+  fileMessages = []
   useAppStore.setState({
     activeWorkspace: WORKSPACE,
     workspaces: [WORKSPACE, OTHER_WORKSPACE],
@@ -486,4 +493,74 @@ test('a turn that ended while the chat was away is not restored over its answer'
   messagesGate.release()
   await back
   await settle()
+})
+
+/**
+ * A chat whose agent is still starting.
+ *
+ * Starting takes seconds (6.5 s measured on a large session), and the renderer
+ * refused to load anything until it finished, so reopening a session after a
+ * restart showed a spinner over a conversation that was already on disk. Pi
+ * writes every message to the session file as it commits, so the file is the
+ * transcript; reading it is what lets the chat be readable while it warms up.
+ */
+test('a starting chat paints its transcript from the session file', async () => {
+  useAppStore.setState({
+    piStatus: 'starting',
+    sessionState: null,
+    switchingToSessionFile: SESSION,
+    messages: [],
+    sessionLoading: true,
+  })
+  fileMessages = [
+    { id: 'm1', role: 'user', content: [{ type: 'text', text: 'read from disk' }], timestamp: 1 },
+  ]
+
+  await useAppStore.getState().reloadActiveSession({ refreshList: false })
+
+  assert.deepEqual(
+    useAppStore.getState().messages.map((message) => message.content),
+    ['read from disk'],
+    'the file transcript must be on screen without any agent',
+  )
+  assert.equal(useAppStore.getState().sessionLoading, false, 'the spinner must give way to the transcript')
+})
+
+test('a starting chat with no history yet keeps its spinner', async () => {
+  useAppStore.setState({
+    piStatus: 'starting',
+    sessionState: null,
+    switchingToSessionFile: SESSION,
+    messages: [],
+    sessionLoading: true,
+  })
+  fileMessages = []
+
+  await useAppStore.getState().reloadActiveSession({ refreshList: false })
+
+  assert.deepEqual(useAppStore.getState().messages, [])
+  // An empty paint would show the new-session view for the second or two before
+  // startup finishes, which reads as "my session is gone".
+  assert.equal(useAppStore.getState().sessionLoading, true, 'an empty chat still waits')
+})
+
+test('a starting chat does not overwrite a transcript already on screen', async () => {
+  useAppStore.setState({
+    piStatus: 'starting',
+    sessionState: null,
+    switchingToSessionFile: SESSION,
+    messages: transcript('already here'),
+    sessionLoading: false,
+  })
+  fileMessages = [
+    { id: 'm1', role: 'user', content: [{ type: 'text', text: 'stale from disk' }], timestamp: 1 },
+  ]
+
+  await useAppStore.getState().reloadActiveSession({ refreshList: false })
+
+  assert.deepEqual(
+    useAppStore.getState().messages.map((message) => message.content),
+    ['already here'],
+    'what is on screen is at least as new as the file',
+  )
 })
