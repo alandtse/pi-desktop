@@ -1,5 +1,5 @@
 import { IPC_CHANNELS, type PendingPromptCounts } from '../shared/ipc-contracts'
-import { createPiEventRouter, type PiEventRouter } from './pi-event-router'
+import { createPiEventRouter, type PiEventRouter, type PiEventRouterDeps } from './pi-event-router'
 import type { TurnTracker } from './turn-tracker'
 import type { PiRpcManager } from './pi-rpc-manager'
 
@@ -56,8 +56,10 @@ export function createExtensionUiRouter(deps: {
   onPendingCounts?: (counts: PendingPromptCounts) => void
   /** Optional mid-turn record, so a quit knows which chats were working. */
   turnTracker?: TurnTracker
+  secondaryView?: Pick<PiEventRouterDeps, 'getSecondaryManager' | 'preferSecondaryView' | 'sendSecondaryEvent' | 'sendSecondaryApproval'>
 }): PiEventRouter {
   return createPiEventRouter({
+    ...deps.secondaryView,
     getActiveManager: () => deps.workspace.getActivePiManager(),
     workspaceIdFor: (manager) => deps.workspace.workspaceIdFor(manager),
     runtimeIdFor: (manager) => deps.workspace.runtimeIdFor(manager),
@@ -85,15 +87,27 @@ export function wireExtensionUiIpc<TEvent>(deps: ExtensionUiIpcDeps<TEvent>): vo
       assertTrustedSender(event)
       if (typeof id !== 'string') throw new Error('id must be a string')
       if (runtimeId !== undefined && typeof runtimeId !== 'string') throw new Error('runtimeId must be a string')
+      if (channel === IPC_CHANNELS.UI_CONFIRM_RESPONSE
+        ? typeof payload !== 'boolean'
+        : payload !== undefined && typeof payload !== 'string') throw new Error('Invalid extension UI response')
       if (runtimeId === undefined) router.respond(id, toResponse(payload))
       else router.respond(id, toResponse(payload), runtimeId)
     })
   }
 
   handleDialogResponse(IPC_CHANNELS.UI_SELECT_RESPONSE, (value) => ({ value }))
-  handleDialogResponse(IPC_CHANNELS.UI_CONFIRM_RESPONSE, (confirmed) => ({ confirmed: !!confirmed }))
+  handleDialogResponse(IPC_CHANNELS.UI_CONFIRM_RESPONSE, (confirmed) => ({ confirmed }))
   handleDialogResponse(IPC_CHANNELS.UI_INPUT_RESPONSE, (value) => ({ value }))
   handleDialogResponse(IPC_CHANNELS.UI_EDITOR_RESPONSE, (value) => ({ value }))
+
+  // A cancel is a real answer ({ cancelled: true }), never an empty value: the
+  // engine resolves it to undefined for select/input/editor and to false for
+  // confirm, so a select cancel cannot be rejected as a non-option.
+  handle(IPC_CHANNELS.UI_CANCEL_RESPONSE, async (event, id: unknown) => {
+    assertTrustedSender(event)
+    if (typeof id !== 'string') throw new Error('id must be a string')
+    router.respond(id, { cancelled: true })
+  })
 
   handle(IPC_CHANNELS.UI_PENDING_FLUSH, async (event, workspaceId: unknown) => {
     assertTrustedSender(event)

@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { tEnglish } from '../../shared/i18n'
 import {
   firstQueued,
   localQueueKey,
   pruneQueues,
   remoteQueueKey,
+  sendQueueStatusText,
   withQueued,
+  withoutChats,
   withoutQueue,
   withoutQueued,
   type QueuedPrompt,
@@ -56,6 +59,20 @@ test('withoutQueue drops one chat queue and keeps the others', () => {
   assert.equal(withoutQueue(next, CHAT), next)
 })
 
+test('withoutChats drops the entries of the closed chats and keeps the others', () => {
+  const queues = withQueued(withQueued({}, CHAT, prompt('a')), OTHER_CHAT, prompt('b'))
+  const next = withoutChats(queues, [CHAT])
+  assert.equal(CHAT in next, false)
+  assert.deepEqual(next[OTHER_CHAT].map((p) => p.id), ['b'])
+  assert.equal(withoutChats(next, [CHAT]), next)
+  assert.deepEqual(withoutChats(queues, [CHAT, OTHER_CHAT]), {})
+})
+
+test('sendQueueStatusText names each hold reason and the normal next-turn message', () => {
+  assert.notEqual(sendQueueStatusText(tEnglish, 'interrupted'), sendQueueStatusText(tEnglish, 'ended-off-screen'))
+  assert.notEqual(sendQueueStatusText(tEnglish, undefined), sendQueueStatusText(tEnglish, 'interrupted'))
+})
+
 test('a local chat is keyed by its session file so the queue survives a restart', () => {
   assert.equal(localQueueKey('/sessions/a.jsonl', 'runtime-1'), localQueueKey('/sessions/a.jsonl', 'runtime-2'))
   assert.notEqual(localQueueKey('/sessions/a.jsonl', null), localQueueKey('/sessions/b.jsonl', null))
@@ -86,4 +103,10 @@ test('the queue functions never change the queues they were given', () => {
   withQueued(queues, CHAT, prompt('b'))
   withoutQueued(queues, CHAT, 'a')
   assert.equal(JSON.stringify(queues), snapshot)
+})
+
+test('each hold reason tells the user what starts the queue again', () => {
+  assert.equal(sendQueueStatusText(tEnglish, undefined), 'Sends when the agent finishes')
+  assert.equal(sendQueueStatusText(tEnglish, 'interrupted'), 'Paused. Your next message, or Send now, starts it again')
+  assert.equal(sendQueueStatusText(tEnglish, 'ended-off-screen'), 'Paused while you were away. Press Send now to send it')
 })

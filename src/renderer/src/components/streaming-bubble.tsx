@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useContext, useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-
 import { StreamingMarkdown } from './streaming-markdown'
+import { ReadOnlyChatContext } from './read-only-chat-context'
 import { toolLabel, toolCallLabel, toolCallStatusLabel } from '../../../shared/chat/message-grouping'
 import { stripLeakedToolSyntax } from '../../../shared/chat/leaked-tool-syntax'
 import { splitClaudeCliMarkers } from '../../../shared/chat/claude-cli-markers'
@@ -31,9 +31,10 @@ interface StreamingBubbleProps {
 
 export function StreamingBubble({ content: rawContent, thinking, toolCalls }: StreamingBubbleProps): React.JSX.Element {
   const { t } = useTranslation()
-  const provider = useAppStore((state) => state.sessionState?.model?.provider)
+  const view = useContext(ReadOnlyChatContext)
+  const provider = useAppStore((state) => (view ? view.provider : state.sessionState?.model?.provider))
   // The store blanks a leaked tool-call wrapper out of each delta as it arrives
-  // (see placeStreamedTextDelta in store.ts) — it must not SHORTEN the buffer,
+  // (see placeStreamedTextDelta in chat-stream.ts) — it must not SHORTEN the buffer,
   // because the stream's offsets address the model's own text. Blanks are right
   // for offset arithmetic and wrong for the screen, so they come off here.
   //
@@ -51,7 +52,7 @@ export function StreamingBubble({ content: rawContent, thinking, toolCalls }: St
     [toolCalls]
   )
   const thinkingEnabled = useAppStore(
-    (state) => state.settingsDraft.showThinking ?? state.settings?.showThinking ?? DEFAULT_SETTINGS.showThinking
+    (state) => (view ? view.showThinking : (state.settingsDraft.showThinking ?? state.settings?.showThinking ?? DEFAULT_SETTINGS.showThinking))
   )
   const thinkingScrollRef = useRef<HTMLDivElement>(null)
 

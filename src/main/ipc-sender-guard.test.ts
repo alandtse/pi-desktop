@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { IpcMain, WebContents } from 'electron'
-import {
-  isAppWindowSender,
-  restrictIpcToAppWindows,
-  UNAUTHORIZED_IPC_SENDER_MESSAGE,
-  type AppSenderSources,
-} from './ipc-sender-guard'
+import { isAppWindowSender, restrictIpcToAppWindows, UNAUTHORIZED_IPC_SENDER_MESSAGE, type AppSenderSources } from './ipc-sender-guard'
 
 const CHANNEL = 'test:channel'
 const RESULT = 'result'
@@ -17,19 +12,21 @@ function fakeSender(type: string, session: object): WebContents {
 
 const appSession = {}
 const previewSession = {}
-const pdfPreviewSession = {}
+const browserPaneSession = {}
 const mainContents = fakeSender('window', appSession)
-const guestContents = fakeSender('webview', previewSession)
+const quickChatContents = fakeSender('window', appSession)
+const guestContents = fakeSender('webview', browserPaneSession)
 const otherWindowContents = fakeSender('window', appSession)
-const windowInGuestSession = fakeSender('window', pdfPreviewSession)
+const windowInGuestSession = fakeSender('window', previewSession)
 
 const sources: AppSenderSources = {
-  appWindowContents: () => [mainContents, null],
-  guestSessions: [previewSession, pdfPreviewSession],
+  appWindowContents: () => [mainContents, quickChatContents, null],
+  guestSessions: [previewSession, browserPaneSession],
 }
 
-test('the app window is a sender', () => {
+test('the main window and the Quick Chat window are app senders', () => {
   assert.equal(isAppWindowSender(mainContents, sources), true)
+  assert.equal(isAppWindowSender(quickChatContents, sources), true)
 })
 
 test('a webview guest, a guest partition and any other window are refused', () => {
@@ -50,29 +47,35 @@ function fakeIpc(): { ipc: IpcMain; handlers: Map<string, Listener>; listeners: 
   const listeners = new Map<string, Listener>()
   const ipc = {
     handle: (channel: string, listener: Listener) => { handlers.set(channel, listener) },
-    on(channel: string, listener: Listener) { listeners.set(channel, listener) },
-  } as unknown as IpcMain
-  return { ipc, handlers, listeners }
+    on(channel: string, listener: Listener) {
+      listeners.set(channel, listener)
+      return this
+    },
+  }
+  return { ipc: ipc as unknown as IpcMain, handlers, listeners }
 }
 
-test('installing the guard covers channels registered afterwards, with no per-channel change', async () => {
-  const { ipc, handlers } = fakeIpc()
-  restrictIpcToAppWindows(ipc, (sender) => isAppWindowSender(sender, sources))
-  ipc.handle(CHANNEL, () => RESULT)
+const isAllowed = (sender: WebContents): boolean => isAppWindowSender(sender, sources)
 
-  const handler = handlers.get(CHANNEL)
-  assert.ok(handler)
-  assert.equal(await handler({ sender: mainContents }), RESULT)
-  assert.throws(() => handler({ sender: guestContents }), new RegExp(UNAUTHORIZED_IPC_SENDER_MESSAGE))
+test('a handled channel refuses a guest sender and serves the app windows', async () => {
+  const { ipc, handlers } = fakeIpc()
+  restrictIpcToAppWindows(ipc, isAllowed)
+  ipc.handle(CHANNEL, (_event, value: unknown) => `${RESULT}:${String(value)}`)
+  const handler = handlers.get(CHANNEL)!
+  assert.throws(() => handler({ sender: guestContents }, 1), { message: UNAUTHORIZED_IPC_SENDER_MESSAGE })
+  assert.equal(await handler({ sender: mainContents }, 1), `${RESULT}:1`)
+  assert.equal(await handler({ sender: quickChatContents }, 2), `${RESULT}:2`)
 })
 
-test('a send from a refused contents is dropped, and from the app window it arrives', () => {
+test('a listened channel drops a guest message and passes app window messages', () => {
   const { ipc, listeners } = fakeIpc()
-  restrictIpcToAppWindows(ipc, (sender) => isAppWindowSender(sender, sources))
-  const seen: unknown[] = []
-  ipc.on(CHANNEL, (_event, payload) => { seen.push(payload) })
-
-  listeners.get(CHANNEL)!({ sender: guestContents }, 'from-guest')
-  listeners.get(CHANNEL)!({ sender: mainContents }, 'from-app')
-  assert.deepEqual(seen, ['from-app'])
+  restrictIpcToAppWindows(ipc, isAllowed)
+  const received: unknown[] = []
+  assert.equal(ipc.on(CHANNEL, (_event, value: unknown) => { received.push(value) }), ipc)
+  const listener = listeners.get(CHANNEL)!
+  listener({ sender: guestContents }, 'guest')
+  listener({ sender: windowInGuestSession }, 'preview')
+  listener({ sender: mainContents }, 'main')
+  listener({ sender: quickChatContents }, 'quick')
+  assert.deepEqual(received, ['main', 'quick'])
 })

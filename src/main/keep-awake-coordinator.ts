@@ -1,6 +1,12 @@
-import type { KeepAwakeStatus } from '../shared/ipc-contracts'
 import type { KeepAwake } from './keep-awake'
 import type { SystemInhibitor } from './keep-awake-system-inhibitor'
+
+/**
+ * Whether sleep is blocked now. `unsupported` means the last hold found no
+ * layer that can block sleep on this system; it stays after a release, so a
+ * status shown while no hold is wanted still tells the user the truth.
+ */
+export type SleepBlockState = 'released' | 'held' | 'unsupported'
 
 export interface KeepAwakeCoordinatorDeps {
   platform: NodeJS.Platform
@@ -16,8 +22,8 @@ export interface KeepAwakeCoordinatorDeps {
 }
 
 export interface KeepAwakeCoordinator {
-  apply(enabled: boolean): Promise<KeepAwakeStatus>
-  getStatus(): KeepAwakeStatus
+  apply(hold: boolean): Promise<SleepBlockState>
+  getState(): SleepBlockState
   handleSystemInhibitorLost(): void
 }
 
@@ -27,40 +33,40 @@ export interface KeepAwakeCoordinator {
  * inhibitor is the fallback for Linux desktops without a power manager.
  */
 export function createKeepAwakeCoordinator(deps: KeepAwakeCoordinatorDeps): KeepAwakeCoordinator {
-  let status: KeepAwakeStatus = 'off'
-  // Saves can arrive faster than a lock is taken; running them in order makes the last one win.
+  let state: SleepBlockState = 'released'
+  // Calls can arrive faster than a lock is taken; running them in order makes the last one win.
   let queue: Promise<unknown> = Promise.resolve()
 
-  const turnOn = async (): Promise<KeepAwakeStatus> => {
+  const hold = async (): Promise<SleepBlockState> => {
     deps.desktopBlocker.apply(true)
-    if (deps.platform !== 'linux') return 'active'
+    if (deps.platform !== 'linux') return 'held'
     if (await deps.hasDesktopSleepService()) {
       deps.systemInhibitor.release()
-      return 'active'
+      return 'held'
     }
-    return (await deps.systemInhibitor.acquire()) ? 'active' : 'unsupported'
+    return (await deps.systemInhibitor.acquire()) ? 'held' : 'unsupported'
   }
 
-  const turnOff = (): KeepAwakeStatus => {
+  const release = (): SleepBlockState => {
     deps.desktopBlocker.apply(false)
     deps.systemInhibitor.release()
-    return 'off'
+    return state === 'unsupported' ? 'unsupported' : 'released'
   }
 
   return {
-    getStatus: () => status,
+    getState: () => state,
 
-    apply(enabled) {
+    apply(shouldHold) {
       const run = queue.then(async () => {
-        status = enabled ? await turnOn() : turnOff()
-        return status
+        state = shouldHold ? await hold() : release()
+        return state
       })
       queue = run.catch(() => undefined)
       return run
     },
 
     handleSystemInhibitorLost() {
-      if (status === 'active') status = 'unsupported'
+      if (state === 'held') state = 'unsupported'
     },
   }
 }

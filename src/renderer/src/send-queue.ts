@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next'
 import type { QueuedPrompt, RemoteSessionRef } from '../../shared/ipc-contracts'
 
 /**
@@ -57,6 +58,37 @@ export function withoutQueue(queues: SendQueues, key: string): SendQueues {
   if (!(key in queues)) return queues
   const next = { ...queues }
   delete next[key]
+  return next
+}
+
+/**
+ * Why a chat's queue waits for the user instead of going out when a turn ends.
+ * - 'interrupted': the turn was stopped, refused or failed, so the next
+ *   message would surprise the user or fail again. The user's next send
+ *   releases it.
+ * - 'ended-off-screen': the turn ended while the chat was off screen, where
+ *   its end cannot be seen. Only "Send now" sends these messages, so none
+ *   goes out by itself after a prompt the user sent later.
+ */
+export type SendQueueHold = 'interrupted' | 'ended-off-screen'
+
+/** What starts the queue again: each hold reason has its own way out. */
+export function sendQueueStatusText(t: TFunction, hold: SendQueueHold | undefined): string {
+  switch (hold) {
+    case 'interrupted': return t('chat.sendQueue.held')
+    case 'ended-off-screen': return t('chat.sendQueue.heldOffScreen')
+    case undefined: return t('chat.sendQueue.next')
+  }
+}
+
+/** Held queues per chat; a chat that is not here sends its queue at the end of each turn. */
+export type SendQueueHolds = Readonly<Record<string, SendQueueHold>>
+
+/** The per-chat entries without those chats (the chats were closed); the same entries come back when nothing changed. */
+export function withoutChats<T>(entries: Readonly<Record<string, T>>, chatIds: readonly string[]): Readonly<Record<string, T>> {
+  if (!chatIds.some((chatId) => chatId in entries)) return entries
+  const next = { ...entries }
+  for (const chatId of chatIds) delete next[chatId]
   return next
 }
 

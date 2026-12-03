@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlertCircle, Boxes, CheckCircle2, FolderOpen, GitBranch, Laptop, Loader2, MessageSquarePlus, PanelLeft, Plus, Settings, X, XCircle } from 'lucide-react'
+import { AlertCircle, Boxes, CheckCircle2, FolderOpen, GitBranch, Laptop, Loader2, MessageSquarePlus, PanelLeft, Pencil, Plus, Settings, X, XCircle } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useAppStore } from '../store'
 import { useGlobalWorkflowOpen } from '../hooks'
@@ -9,6 +9,10 @@ import { isTabActive, remoteProjectTabs, sessionTabs as getSessionTabs } from '.
 import { activeShortcuts } from '../utils/app-shortcuts'
 import { formatShortcut } from '../../../shared/keyboard-shortcuts'
 import { SessionRuntimeIndicator } from './session-runtime-indicator'
+import { pathsEqual } from '../../../shared/path-compare'
+import { getSessionTitle } from '../utils/session-title'
+import { SessionNameInput } from './session-name-input'
+import { useContextMenu } from './context-menu'
 import type { RelayStatus, Workspace } from '../../../shared/ipc-contracts'
 
 const PROJECT_TAB_DRAG_TYPE = 'application/x-pi-desktop-project-tab'
@@ -21,6 +25,7 @@ export function WorkspaceTabs(): React.JSX.Element {
   const { t } = useTranslation()
   const workspaces = useAppStore((state) => state.workspaces)
   const projectTabOrder = useAppStore((state) => state.projectTabOrder)
+  const hiddenProjectTabIds = useAppStore((state) => state.hiddenProjectTabIds)
   const reorderProjectTab = useAppStore((state) => state.reorderProjectTab)
   const [draggedProjectId, setDraggedProjectId] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<{ id: string; placement: 'before' | 'after' } | null>(null)
@@ -39,42 +44,36 @@ export function WorkspaceTabs(): React.JSX.Element {
   const closeSessionTab = useAppStore((state) => state.closeSessionTab)
   const openRemoteSession = useAppStore((state) => state.openRemoteSession)
   const activeRemoteRef = useAppStore((state) => state.activeRemoteRef)
-  const removeWorkspace = useAppStore((state) => state.removeWorkspace)
+  const closeProjectTab = useAppStore((state) => state.closeProjectTab)
   const createWorktreeTab = useAppStore((state) => state.createWorktreeTab)
   const setLinkedTaskDialog = useAppStore((state) => state.setLinkedTaskDialog)
   const createNewSession = useAppStore((state) => state.createNewSession)
   const newSessionShortcut = useAppStore((state) => activeShortcuts(state).newSession)
   const setCurrentView = useAppStore((state) => state.setCurrentView)
-  /**
-   * Leaves a remote project for the local chat that was on screen before it.
-   *
-   * A remote project tab and a local one are peers in this row, so choosing the
-   * local one has to let go of the remote binding — otherwise two projects would
-   * read as active and the composer would keep talking to the other machine.
-   *
-   * Clearing the binding is NOT enough. `openRemoteSession` nulls `sessionState`,
-   * so `sessionState.sessionFile` is empty exactly when this runs; reading only
-   * that found no path, and the function fell through to "clear the binding" while
-   * leaving the remote transcript on screen. The local tab then showed the other
-   * machine's conversation. `localSessionBeforeRemote` is what the store recorded
-   * for this purpose when the remote chat opened.
-   */
-  const getBackToLocalChat = (): void => {
-    const path = switchingToSessionFile ?? sessionState?.sessionFile ?? localSessionBeforeRemote
-    if (path) void switchSession(path, activeWorkspace?.path)
-    else useAppStore.setState({ activeRemoteRef: null })
-  }
   const sessionState = useAppStore((state) => state.sessionState)
   const switchingToSessionFile = useAppStore((state) => state.switchingToSessionFile)
   const localSessionBeforeRemote = useAppStore((state) => state.localSessionBeforeRemote)
+  const setSessionName = useAppStore((state) => state.setSessionName)
+  const sessionLoading = useAppStore((state) => state.sessionLoading)
+  const { show: showMenu, ContextMenuComponent } = useContextMenu()
+  // The rename RPC reaches the runtime main has active, so only that tab
+  // renames. A rename left open when another tab becomes active ends unsaved.
+  const [renamingRuntimeId, setRenamingRuntimeId] = useState<string | null>(null)
+  if (renamingRuntimeId !== null && !sessionRuntimes[renamingRuntimeId]?.active) setRenamingRuntimeId(null)
 
   const toolView = ['settings', 'packages', 'notes', 'skills', 'diagnostics'] as const
   const toolsActive =
     toolView.includes(currentView as (typeof toolView)[number]) || globalWorkflowOpen
 
+  const getBackToLocalChat = (): void => {
+    const path = switchingToSessionFile ?? sessionState?.sessionFile ?? localSessionBeforeRemote
+    if (path) void switchSession(path, activeWorkspace?.path)
+    else useAppStore.setState({ activeRemoteRef: null })
+  }
+
   const tabs = useMemo(
-    () => getProjectTabs(workspaces, projectTabOrder),
-    [workspaces, projectTabOrder]
+    () => getProjectTabs(workspaces, projectTabOrder, hiddenProjectTabIds),
+    [workspaces, projectTabOrder, hiddenProjectTabIds]
   )
   // Names live on the relay status, so this strip follows it rather than
   // subscribing to a second copy that could drift.
@@ -160,8 +159,6 @@ export function WorkspaceTabs(): React.JSX.Element {
         const activity = workspaceActivity[workspace.id]
         const isWorktree = workspace.kind === 'worktree'
         const isLinkedTask = workspace.kind === 'repoSet'
-        // Worktree and linked task tabs close; a folder workspace is removed.
-        const isTab = isWorktree || isLinkedTask
         const isWorking = activity?.state === 'working'
         const needsApproval = activity?.state === 'needs-approval'
         const completed = activity?.state === 'completed'
@@ -204,10 +201,10 @@ export function WorkspaceTabs(): React.JSX.Element {
               // the normal context menu and use the middle button as tab-close.
               if (event.button !== 1) return
               event.preventDefault()
-              void removeWorkspace(workspace.id)
+              void closeProjectTab(workspace.id)
             }}
             className={clsx(
-              'group relative flex h-9 min-w-[150px] max-w-[240px] shrink-0 select-none items-center gap-2 rounded-t-md border border-b-0 px-2.5 text-xs transition-colors',
+              'group relative flex h-9 min-w-[150px] max-w-[240px] shrink-0 select-none items-stretch rounded-t-md border border-b-0 text-xs transition-colors',
               draggedProjectId === workspace.id && 'opacity-50',
               active
                 ? 'border-border bg-surface text-primary'
@@ -235,7 +232,8 @@ export function WorkspaceTabs(): React.JSX.Element {
                   if (switched) setCurrentView('chat')
                 })
               }}
-              className="flex min-w-0 flex-1 items-center gap-2 text-left"
+              // The select button fills the whole tab; the close button sits on top of it.
+              className={clsx('flex min-w-0 flex-1 items-center gap-2 pl-2.5 text-left', tabs.length > 1 ? 'pr-8' : 'pr-2.5')}
               title={`${workspace.path}${workspace.branch ? `\n${workspace.branch}` : ''}`}
             >
               {isLinkedTask ? (
@@ -254,19 +252,15 @@ export function WorkspaceTabs(): React.JSX.Element {
             {tabs.length > 1 && (
               <button
                 type="button"
-                onClick={() => void removeWorkspace(workspace.id)}
+                onClick={() => void closeProjectTab(workspace.id)}
                 draggable
                 onDragStart={(event) => {
                   event.preventDefault()
                   event.stopPropagation()
                 }}
-                className="shrink-0 rounded p-0.5 text-faint opacity-0 transition-all hover:bg-highlight hover:text-primary group-hover:opacity-100"
-                title={isTab ? t('store.confirm.closeTabLabel') : t('store.confirm.removeWorkspaceTitle')}
-                aria-label={
-                  isTab
-                    ? t('workspaceTabs.closeTabAriaLabel', { name: tabLabel(workspace) })
-                    : t('workspaceTabs.removeWorkspaceAriaLabel', { name: tabLabel(workspace) })
-                }
+                className="absolute right-2.5 top-1/2 shrink-0 -translate-y-1/2 rounded p-0.5 text-faint opacity-0 transition-all hover:bg-highlight hover:text-primary group-hover:opacity-100"
+                title={t('store.confirm.closeTabLabel')}
+                aria-label={t('workspaceTabs.closeTabAriaLabel', { name: tabLabel(workspace) })}
               >
                 <X size={12} />
               </button>
@@ -349,21 +343,6 @@ export function WorkspaceTabs(): React.JSX.Element {
 
       <button
         type="button"
-        onClick={() => {
-          setWorkflowPanelOpen(false)
-          setCurrentView('chat')
-          void createNewSession()
-        }}
-        className="mb-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-surface-hover hover:text-primary transition-colors"
-        title={newSessionShortcut
-          ? t('settings.shortcuts.actionWithShortcut', { action: t('workspaceTabs.newSessionAriaLabel'), shortcut: formatShortcut(newSessionShortcut, window.piDesktop.system.platform) })
-          : t('workspaceTabs.newSessionAriaLabel')}
-        aria-label={t('workspaceTabs.newSessionAriaLabel')}
-      >
-        <MessageSquarePlus size={15} />
-      </button>
-      <button
-        type="button"
         onClick={() => void createWorktreeTab()}
         className="mb-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-surface-hover hover:text-primary transition-colors"
         title={t('workspaceTabs.newIsolatedTabTitle')}
@@ -381,11 +360,41 @@ export function WorkspaceTabs(): React.JSX.Element {
         <Boxes size={15} />
       </button>
     </div>
-    {sessionTabs.length > 0 && (
+    {/* The row shows for every open project, even before its first session,
+        so the new session button always has a home. */}
+    {activeWorkspace && (
       <div className="flex h-8 shrink-0 items-center gap-1 overflow-x-auto border-b border-border/70 px-2">
         <span className="mr-1 shrink-0 text-[10px] uppercase tracking-wide text-faint">{t('workspaceTabs.sessions')}</span>
         {sessionTabs.map((tab) => {
           const active = isTabActive(tab, activeSessionRuntimeId, activeRemoteRef)
+          const runtime = tab.kind === 'local' ? tab.runtime : null
+          const session = runtime
+            ? sessionList.find((item) => runtime.sessionPath && pathsEqual(item.path, runtime.sessionPath))
+            : undefined
+          const shown = Boolean(runtime && sessionState?.sessionFile && runtime.sessionPath && pathsEqual(sessionState.sessionFile, runtime.sessionPath))
+          const liveName = shown ? sessionState?.sessionName?.trim() || null : null
+          const name = liveName || session?.name?.trim() || runtime?.sessionName || null
+          const title = runtime
+            ? (session ? getSessionTitle(name, session.sessionId, session.preview) : name || tab.title)
+            : tab.title
+          if (runtime && renamingRuntimeId === runtime.runtimeId) {
+            return (
+              <div
+                key={tab.id}
+                className="flex min-w-0 max-w-[240px] shrink-0 items-center gap-1.5 rounded bg-card py-0.5 pl-2 pr-1 text-[11px] text-primary"
+              >
+                <SessionRuntimeIndicator runtime={runtime} />
+                <SessionNameInput
+                  initialName={name ?? ''}
+                  onDone={(newName) => {
+                    setRenamingRuntimeId(null)
+                    if (newName) void setSessionName(newName)
+                  }}
+                  className="w-40 px-1.5 py-0.5"
+                />
+              </div>
+            )
+          }
           return (
             <div
               key={tab.id}
@@ -393,12 +402,33 @@ export function WorkspaceTabs(): React.JSX.Element {
                 if (event.button !== 1) return
                 // Only a local tab has a runtime to close; a remote session
                 // belongs to the other machine and is not ours to end.
-                if (tab.kind !== 'local' || !tab.runtime) return
+                if (tab.kind !== 'local' || !runtime) return
                 event.preventDefault()
-                void closeSessionTab(tab.runtime.runtimeId)
+                void closeSessionTab(runtime.runtimeId)
+              }}
+              onContextMenu={(event) => {
+                if (!runtime) return
+                // The document-level handler would show the default menu on top.
+                event.nativeEvent.stopPropagation()
+                showMenu(event, [
+                  ...(runtime.active
+                    ? [{
+                        id: 'session-tab-rename',
+                        label: t('contextMenu.rename'),
+                        icon: <Pencil size={14} />,
+                        action: () => setRenamingRuntimeId(runtime.runtimeId),
+                      }]
+                    : []),
+                  {
+                    id: 'session-tab-close',
+                    label: t('workspaceTabs.closeSessionTab'),
+                    icon: <X size={14} />,
+                    action: () => void closeSessionTab(runtime.runtimeId),
+                  },
+                ])
               }}
               className={clsx(
-                'group flex min-w-0 max-w-[240px] shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-[11px] transition-colors',
+                'group relative flex min-w-0 max-w-[240px] shrink-0 items-stretch rounded text-[11px] transition-colors',
                 active ? 'bg-card text-primary' : 'text-muted hover:bg-highlight hover:text-secondary',
                 // A chat with no process behind it is still openable — the tab is
                 // the chat, not the runtime — but it opens slower and cannot
@@ -413,17 +443,29 @@ export function WorkspaceTabs(): React.JSX.Element {
                 onClick={() => {
                   setCurrentView('chat')
                   if (tab.kind === 'remote') { void openRemoteSession(tab.ref!); return }
-                  if (!tab.runtime?.sessionPath) return
-                  void switchSession(tab.runtime.sessionPath, activeWorkspace?.path)
+                  if (!runtime?.sessionPath) return
+                  // switchSession reloads a session with no messages yet, and
+                  // the reload then focuses the composer, which would end a
+                  // rename the second click of a double-click just opened.
+                  if (shown && !sessionLoading) return
+                  void switchSession(runtime.sessionPath, activeWorkspace?.path)
                 }}
-                className="flex min-w-0 flex-1 items-center gap-1.5 px-1 py-0.5 text-left"
+                onDoubleClick={() => {
+                  if (runtime?.active) setRenamingRuntimeId(runtime.runtimeId)
+                }}
+                // The select button fills the whole tab; the close button sits on top of it.
+                className={clsx('flex min-w-0 flex-1 items-center gap-1.5 py-1 pl-2 text-left', runtime ? 'pr-6' : 'pr-2')}
                 // A remote chat's hover names the folder it runs in on the other
                 // machine: the label is the session, which does not say where it
                 // lives, and the room id on its own says nothing at all.
-                title={tab.kind === 'remote' ? tab.tooltip : tab.runtime?.sessionPath ?? undefined}
+                title={tab.kind === 'remote'
+                  ? tab.tooltip
+                  : runtime?.active
+                    ? t('workspaceTabs.sessionTabTitleRenamable', { path: runtime.sessionPath ?? '' })
+                    : runtime?.sessionPath ?? undefined}
                 aria-current={active ? 'page' : undefined}
               >
-                {tab.kind === 'remote' ? <Laptop size={11} className="shrink-0 text-faint" /> : tab.runtime ? <SessionRuntimeIndicator runtime={tab.runtime} /> : null}
+                {tab.kind === 'remote' ? <Laptop size={11} className="shrink-0 text-faint" /> : runtime ? <SessionRuntimeIndicator runtime={runtime} /> : null}
                 {/* A hollow dot where a live tab has an engine glyph: it says
                     "this chat is still here, its process is not" without a
                     status icon that would claim something is happening. */}
@@ -434,13 +476,13 @@ export function WorkspaceTabs(): React.JSX.Element {
                     title={t('workspaceTabs.sessionStopped')}
                   />
                 )}
-                <span className="truncate">{tab.title}</span>
+                <span className="truncate">{title}</span>
               </button>
-              {tab.kind === 'local' && tab.runtime && (
+              {tab.kind === 'local' && runtime && (
                 <button
                   type="button"
-                  onClick={() => void closeSessionTab(tab.runtime!.runtimeId)}
-                  className="shrink-0 rounded p-0.5 text-faint opacity-0 transition-all hover:bg-highlight-strong hover:text-primary group-hover:opacity-100"
+                  onClick={() => void closeSessionTab(runtime.runtimeId)}
+                  className="absolute right-1 top-1/2 shrink-0 -translate-y-1/2 rounded p-0.5 text-faint opacity-0 transition-all hover:bg-highlight-strong hover:text-primary group-hover:opacity-100"
                   title={t('workspaceTabs.closeSessionTab')}
                   aria-label={t('workspaceTabs.closeSessionTab')}
                 >
@@ -450,8 +492,24 @@ export function WorkspaceTabs(): React.JSX.Element {
             </div>
           )
         })}
+        <button
+          type="button"
+          onClick={() => {
+            setWorkflowPanelOpen(false)
+            setCurrentView('chat')
+            void createNewSession()
+          }}
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted transition-colors hover:bg-highlight hover:text-primary"
+          title={newSessionShortcut
+            ? t('settings.shortcuts.actionWithShortcut', { action: t('workspaceTabs.newSessionAriaLabel'), shortcut: formatShortcut(newSessionShortcut, window.piDesktop.system.platform) })
+            : t('workspaceTabs.newSessionAriaLabel')}
+          aria-label={t('workspaceTabs.newSessionAriaLabel')}
+        >
+          <MessageSquarePlus size={13} />
+        </button>
       </div>
     )}
+    {ContextMenuComponent}
     </div>
   )
 }

@@ -3,8 +3,10 @@ import { DEFAULT_COUNCIL_CONFIG } from './council-config'
 import { DEFAULT_SIDEBAR_WIDTH } from './sidebar-width'
 import { DEFAULT_CHAT_WIDTH } from './chat-width'
 import { DEFAULT_TODO_PLACEMENT } from './todo-placement'
+import { DEFAULT_KEEP_AWAKE_MODE } from './keep-awake'
 import { SYSTEM_LANGUAGE } from './i18n/languages'
 import { DEFAULT_KEYBOARD_SHORTCUTS } from './keyboard-shortcuts'
+import { DEFAULT_VOICE_SERVER } from './voice-server'
 
 export const GIT_COMMIT_MESSAGE_CONFIG = {
   maxMessageLength: 10_000,
@@ -60,11 +62,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   resumeInterruptedTurnPrompt: 'Please continue from where you stopped.',
   collapsedSessionGroups: [],
   skillGroups: [],
+  browserPaneUrls: {},
   sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
   openToHomeOnLaunch: true,
   runOnStartup: false,
   minimizeToTrayOnClose: false,
-  keepSystemAwake: false,
+  keepAwakeMode: DEFAULT_KEEP_AWAKE_MODE,
   hasSeenTrayHint: false,
   desktopNotifications: true,
   suggestNextSteps: true,
@@ -74,6 +77,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   voiceModel: null,
   voicePrecision: 'int8',
   voiceDevice: 'auto',
+  voiceTranscriber: 'local',
+  voiceServer: DEFAULT_VOICE_SERVER,
+  preferredEditor: null,
   relay: {
     enabled: false,
     url: null,

@@ -1,5 +1,7 @@
 import { execFile, spawn } from 'child_process'
 import type { ChildProcess } from 'child_process'
+import { statSync } from 'fs'
+import { homedir } from 'os'
 import { promisify } from 'util'
 import type { AgentEngineKind } from '../../shared/ipc-contracts'
 import { buildPiInvocation, buildPiRunEnv, getPiCli, getPiCliForEngine } from '../pi-rpc-manager'
@@ -52,6 +54,23 @@ export function presentCliLine(raw: string): string {
 
 /** Long enough for a real CLI message, short enough not to flood IPC. */
 const MAX_STREAMED_LINE_CHARS = 400
+
+/**
+ * Working directory for a command whose result does not depend on the
+ * workspace (a version check, account usage): the workspace folder while it
+ * exists, else the home folder. A folder deleted or renamed outside the app
+ * would otherwise make the spawn itself fail.
+ */
+export function accountCommandCwd(workspacePath: string | undefined): string {
+  if (workspacePath) {
+    try {
+      if (statSync(workspacePath).isDirectory()) return workspacePath
+    } catch {
+      // Missing or unreadable: use the home folder.
+    }
+  }
+  return homedir()
+}
 
 /**
  * Run a `pi <subcommand>` using the same binary resolved at startup, or the

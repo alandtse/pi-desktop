@@ -15,10 +15,6 @@ export function uniqueTempPath(path: string): string {
 /**
  * Write `text` to `path` through a unique temp file and a rename, so a reader
  * sees the old file or the new one, never a part of one.
- *
- * A plain `writeFile` truncates first: a crash or a full disk between the
- * truncate and the last byte leaves a half-written store, which for a JSON
- * document means every tag, note, or archived flag in it is gone.
  */
 export async function writeTextFileAtomic(path: string, text: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true })

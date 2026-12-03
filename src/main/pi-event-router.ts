@@ -7,6 +7,7 @@ import type {
   PiProcessStatus,
   PiRpcEvent,
 } from '../shared/ipc-contracts'
+import { BLOCKING_UI_METHODS } from '../shared/ipc-contracts'
 
 /**
  * Routes Pi events from every workspace's PiRpcManager to the renderer.
@@ -30,13 +31,6 @@ import type {
  * with bare emitters and an injected clock.
  */
 
-const BLOCKING_UI_METHODS: ReadonlySet<PiExtensionUiRequest['method']> = new Set([
-  'select',
-  'confirm',
-  'input',
-  'editor',
-])
-
 interface QueuedPrompt {
   event: PiExtensionUiRequest
   receivedAt: number
@@ -45,7 +39,7 @@ interface QueuedPrompt {
 export interface PiEventRouterDeps {
   getActiveManager(): PiRpcManager | null
   workspaceIdFor(manager: PiRpcManager): string | null
-  runtimeIdFor(manager: PiRpcManager): string | null
+  runtimeIdFor?(manager: PiRpcManager): string | null
   /** Forward one Pi event to the renderer (EVENT_PI). */
   broadcastEvent(event: PiRpcEvent): void
   /** Push a fresh pending-prompt snapshot to the renderer (EVENT_PENDING_PROMPTS). */
@@ -55,13 +49,17 @@ export interface PiEventRouterDeps {
   /** Observe turn boundaries so a quit can record which chats were working. */
   turnTracker?: TurnTracker
   now(): number
+  getSecondaryManager?(): PiRpcManager | null
+  preferSecondaryView?(): boolean
+  sendSecondaryEvent?(manager: PiRpcManager, event: PiRpcEvent): void
+  sendSecondaryApproval?(manager: PiRpcManager, request: PiExtensionUiRequest | null): void
 }
 
 export interface PiEventRouter {
   /** Wire a manager's event/status-change/exit emissions into the router. Idempotent. */
   attachManager(manager: PiRpcManager): void
   /** Answer an extension-UI request, routing to its origin manager. */
-  respond(id: string, response: Record<string, unknown>, runtimeId?: string): void
+  respond(id: string, response: Record<string, unknown>, target?: 'main' | 'secondary' | string): void
   /** (Re-)deliver the workspace's held dialog; no-op unless it is active now. */
   flush(workspaceId: string): void
   /** Snapshot of held prompts; reaps timed-out ones so the figures stay honest. */
@@ -70,6 +68,8 @@ export interface PiEventRouter {
   listPendingPrompts(): PendingPromptItem[]
   /** Re-broadcast counts after an active-workspace change; delivers nothing. */
   handleActiveWorkspaceChanged(): void
+  refreshOwners(): void
+  getSecondaryRequest(): PiExtensionUiRequest | null
 }
 
 export function createPiEventRouter(deps: PiEventRouterDeps): PiEventRouter {
@@ -83,6 +83,10 @@ export function createPiEventRouter(deps: PiEventRouterDeps): PiEventRouter {
   // Every blocking dialog's asking manager(s), until answered or evicted.
   // A set keeps routing safe even if two runtimes reuse a request id.
   const origins = new Map<string, Set<PiRpcManager>>()
+  const owners = new Map<PiRpcManager, 'main' | 'secondary'>()
+  // Request ids each process has already raised, so a repeat never shows twice.
+  // A stopped or restarted process starts a fresh set: it may reuse old ids.
+  const seenBlockingIds = new WeakMap<PiRpcManager, Set<string>>()
   const attached = new WeakSet<PiRpcManager>()
 
   const isBlockingDialog = (event: PiRpcEvent): event is PiExtensionUiRequest =>
@@ -94,6 +98,25 @@ export function createPiEventRouter(deps: PiEventRouterDeps): PiEventRouter {
   }
 
   const track = (event: PiExtensionUiRequest): QueuedPrompt => ({ event, receivedAt: deps.now() })
+
+  const ownerFor = (manager: PiRpcManager): 'main' | 'secondary' | null => {
+    if (manager === deps.getSecondaryManager?.() &&
+      (deps.preferSecondaryView?.() || manager !== deps.getActiveManager())) return 'secondary'
+    return manager === deps.getActiveManager() ? 'main' : null
+  }
+  const revoke = (manager: PiRpcManager, entry: QueuedPrompt): void => {
+    if (owners.get(manager) === 'secondary') deps.sendSecondaryApproval?.(manager, null)
+    else if (owners.get(manager) === 'main') deps.broadcastEvent({ type: 'extension_ui_request', method: 'cancel', id: entry.event.id, targetId: entry.event.id })
+    owners.delete(manager)
+  }
+  const publish = (manager: PiRpcManager, entry: QueuedPrompt): void => {
+    const owner = ownerFor(manager)
+    if (owners.has(manager) && owners.get(manager) !== owner) revoke(manager, entry)
+    if (!owner) return
+    owners.set(manager, owner)
+    if (owner === 'secondary') deps.sendSecondaryApproval?.(manager, entry.event)
+    else deps.broadcastEvent(entry.event)
+  }
 
   /**
    * Once the extension-supplied timeout elapses, Pi has auto-resolved the
@@ -141,11 +164,14 @@ export function createPiEventRouter(deps: PiEventRouterDeps): PiEventRouter {
     // itself without sending a cancel, so nothing else would move the queue.
     for (const [manager, entry] of delivered) {
       if (!isExpired(entry)) continue
-      delivered.delete(manager)
+      revoke(manager, entry)
       forgetOrigin(entry.event.id, manager)
-      // Hand the freed slot over now, so the released dialog is replaced
-      // instead of leaving the workspace with a visible count and no dialog.
-      deliverNext(manager)
+      delivered.delete(manager)
+      // A reaped slot must not strand a queued dialog behind it. Pi resolves
+      // an expired request itself without a cancel event, so nothing else
+      // would move the queue until an unrelated flush: promote the next live
+      // prompt now, for the reaped manager only while it still owns a view.
+      if (queues.has(manager) && ownerFor(manager)) deliverNext(manager)
     }
     const counts: PendingPromptCounts = {}
     for (const [manager, entries] of queues) {
@@ -172,7 +198,7 @@ export function createPiEventRouter(deps: PiEventRouterDeps): PiEventRouter {
       prompts.push({
         request: entry.event,
         workspaceId,
-        runtimeId: deps.runtimeIdFor(manager) ?? workspaceId,
+        runtimeId: deps.runtimeIdFor?.(manager) ?? workspaceId,
         sessionPath: deps.sessionPathFor?.(manager) ?? null,
         receivedAt: entry.receivedAt,
       })
@@ -204,7 +230,7 @@ export function createPiEventRouter(deps: PiEventRouterDeps): PiEventRouter {
     const next = live.shift()
     if (next !== undefined) {
       delivered.set(manager, next)
-      deps.broadcastEvent(next.event)
+      publish(manager, next)
     }
     storeQueue(manager, live)
     return live.length !== entries.length
@@ -218,22 +244,16 @@ export function createPiEventRouter(deps: PiEventRouterDeps): PiEventRouter {
   }
 
   const handleBlockingDialog = (manager: PiRpcManager, event: PiExtensionUiRequest): void => {
+    const seen = seenBlockingIds.get(manager) ?? new Set<string>()
+    if (seen.has(event.id)) return
+    seen.add(event.id)
+    seenBlockingIds.set(manager, seen)
     addOrigin(event.id, manager)
-    const workspaceId = deps.workspaceIdFor(manager)
-    if (workspaceId === null) {
-      // Manager unknown to the workspace registry: there is no queue slot to
-      // hold it under, so deliver directly when active (origin routing above
-      // still answers it) and let the inactive case fall through as a drop.
-      if (manager === deps.getActiveManager()) deps.broadcastEvent(event)
-      return
-    }
-    if (manager === deps.getActiveManager() && !delivered.has(manager)) {
-      delivered.set(manager, track(event))
-      deps.broadcastEvent(event)
-    } else {
-      // Inactive session runtime, or a dialog already on screen: hold for later.
-      enqueue(manager, event)
-    }
+    if (ownerFor(manager) && !delivered.has(manager)) {
+      const entry = track(event)
+      delivered.set(manager, entry)
+      publish(manager, entry)
+    } else enqueue(manager, event)
     emitCounts()
   }
 
@@ -253,6 +273,20 @@ export function createPiEventRouter(deps: PiEventRouterDeps): PiEventRouter {
     // Observed before any routing decision: a background chat's turn boundaries
     // are exactly the ones this must not miss.
     deps.turnTracker?.observe(event, sessionPath)
+    if (event.type === 'extension_ui_request' && event.method === 'cancel' && event.targetId &&
+      origins.get(event.targetId)?.has(manager)) {
+      const id = event.targetId
+      forgetOrigin(id, manager)
+      storeQueue(manager, (queues.get(manager) ?? []).filter((entry) => entry.event.id !== id))
+      const held = delivered.get(manager)
+      if (held?.event.id === id) {
+        revoke(manager, held)
+        delivered.delete(manager)
+      }
+      if (ownerFor(manager)) deliverNext(manager)
+      emitCounts()
+      return
+    }
     if (isBlockingDialog(event)) {
       handleBlockingDialog(manager, event)
       return
@@ -263,6 +297,7 @@ export function createPiEventRouter(deps: PiEventRouterDeps): PiEventRouter {
     // to whichever chat happens to be on screen. That is how a turn still streaming in
     // the chat you left painted itself over the one you opened.
     const sourced: PiRpcEvent = sessionPath === null ? event : ({ ...event, sessionPath } as unknown as PiRpcEvent)
+    deps.sendSecondaryEvent?.(manager, sourced)
     if (manager === deps.getActiveManager()) {
       deps.broadcastEvent(sourced)
       return
@@ -282,6 +317,7 @@ export function createPiEventRouter(deps: PiEventRouterDeps): PiEventRouter {
    * deliver against a process that will never consume the answer.
    */
   const evictManager = (manager: PiRpcManager): void => {
+    seenBlockingIds.delete(manager)
     const ownedIds = [...origins]
       .filter(([, managers]) => managers.has(manager))
       .map(([id]) => id)
@@ -290,9 +326,13 @@ export function createPiEventRouter(deps: PiEventRouterDeps): PiEventRouter {
     if (ownedIds.length === 0 && queued.length === 0 && current === undefined) return
     for (const id of ownedIds) forgetOrigin(id, manager)
     for (const entry of queued) forgetOrigin(entry.event.id, manager)
-    if (current) forgetOrigin(current.event.id, manager)
+    if (current) {
+      forgetOrigin(current.event.id, manager)
+      revoke(manager, current)
+    }
     queues.delete(manager)
     delivered.delete(manager)
+    owners.delete(manager)
     emitCounts()
   }
 
@@ -303,6 +343,7 @@ export function createPiEventRouter(deps: PiEventRouterDeps): PiEventRouter {
     attached.add(manager)
     manager.on('event', (event: PiRpcEvent) => handleManagerEvent(manager, event))
     manager.on('status-change', (status: PiProcessStatus) => {
+      deps.sendSecondaryEvent?.(manager, { type: 'status_change', ...manager.getStatus() })
       if (manager === deps.getActiveManager()) {
         deps.broadcastEvent({ type: 'status_change', ...manager.getStatus() })
       }
@@ -312,6 +353,7 @@ export function createPiEventRouter(deps: PiEventRouterDeps): PiEventRouter {
     // routing it through 'status-change' would re-run evictManager and purge
     // extension UI prompts the still-starting engine already sent.
     manager.on('startup-phase', () => {
+      deps.sendSecondaryEvent?.(manager, { type: 'status_change', ...manager.getStatus() })
       if (manager === deps.getActiveManager()) {
         deps.broadcastEvent({ type: 'status_change', ...manager.getStatus() })
       }
@@ -322,27 +364,58 @@ export function createPiEventRouter(deps: PiEventRouterDeps): PiEventRouter {
     })
   }
 
-  const respond = (id: string, response: Record<string, unknown>, runtimeId?: string): void => {
+  const validateResponse = (request: PiExtensionUiRequest, response: Record<string, unknown>): void => {
+    const keys = Object.keys(response)
+    // Cancel is a first-class answer for every blocking method: the engine
+    // resolves select/input/editor to undefined and confirm to false. An
+    // explicit { value: '' } stays a real value submission, so a select cancel
+    // must never be disguised as an empty option.
+    const valid =
+      (keys.length === 1 && keys[0] === 'cancelled' && response.cancelled === true) ||
+      (request.method === 'confirm'
+        ? keys.length === 1 && keys[0] === 'confirmed' && typeof response.confirmed === 'boolean'
+        : keys.length === 1 && keys[0] === 'value' &&
+          (typeof response.value === 'string' || response.value === undefined))
+    if (!valid) throw new Error('Invalid extension UI response')
+    if (request.method === 'select' && 'value' in response && typeof response.value === 'string' &&
+      !request.options?.includes(response.value)) throw new Error('Invalid selection')
+  }
+
+  const respond = (id: string, response: Record<string, unknown>, target: 'main' | 'secondary' | string = 'main'): void => {
+    getPendingCounts()
     const candidates = [...(origins.get(id) ?? [])]
-    const activeManager = deps.getActiveManager()
-    const origin = runtimeId !== undefined
-      ? candidates.find((manager) => deps.runtimeIdFor(manager) === runtimeId) ?? null
-      : activeManager && candidates.includes(activeManager)
-        ? activeManager
-        : candidates.length === 1
-          ? candidates[0]
-          : null
-    if (origin) {
+    if (target === 'main' || target === 'secondary') {
+      const origin = candidates.find((manager) => {
+        const held = delivered.get(manager)
+        return held?.event.id === id && owners.get(manager) === target
+      })
+      if (!origin) return
+      const held = delivered.get(origin)!
+      validateResponse(held.event, response)
       forgetOrigin(id, origin)
-      const entries = queues.get(origin) ?? []
-      storeQueue(origin, entries.filter((entry) => entry.event.id !== id))
-      if (delivered.get(origin)?.event.id === id) delivered.delete(origin)
+      revoke(origin, held)
+      delivered.delete(origin)
+      origin.sendExtensionUiResponse(id, response)
+      if (ownerFor(origin)) deliverNext(origin)
+      emitCounts()
+      return
     }
-    // A runtime-bound response must never fall back to whichever Pi is active:
-    // stale inbox cards should be harmless, not answer another runtime's prompt.
-    const target = origin ?? (runtimeId === undefined && candidates.length === 0 ? deps.getActiveManager() : null)
-    target?.sendExtensionUiResponse(id, response)
-    if (origin !== null && origin === deps.getActiveManager()) deliverNext(origin)
+    // Mission Control inbox reply targeting a specific runtimeId (even while queued/inactive).
+    const origin = candidates.find((manager) => deps.runtimeIdFor?.(manager) === target) ?? null
+    if (!origin) return
+    const held = delivered.get(origin)
+    const queuedEntry = (queues.get(origin) ?? []).find((entry) => entry.event.id === id)
+    const entry = held?.event.id === id ? held : queuedEntry
+    if (entry) validateResponse(entry.event, response)
+    forgetOrigin(id, origin)
+    const entries = queues.get(origin) ?? []
+    storeQueue(origin, entries.filter((item) => item.event.id !== id))
+    if (held?.event.id === id) {
+      revoke(origin, held)
+      delivered.delete(origin)
+    }
+    origin.sendExtensionUiResponse(id, response)
+    if (ownerFor(origin)) deliverNext(origin)
     emitCounts()
   }
 
@@ -357,13 +430,14 @@ export function createPiEventRouter(deps: PiEventRouterDeps): PiEventRouter {
       // Self-healing re-broadcast: rebuilds the renderer slot after a reload,
       // a switch-back, or a same-workspace re-activation. The renderer's
       // id-guard tolerates the duplicate when the dialog is already up.
-      deps.broadcastEvent(held.event)
+      publish(manager, held)
       return
     }
     if (held !== undefined) {
       // The slot's dialog timed out while the workspace was away: releasing it
       // lets the next queued dialog take the slot instead of waiting on an
       // answer Pi would discard.
+      revoke(manager, held)
       delivered.delete(manager)
       forgetOrigin(held.event.id, manager)
     }
@@ -371,12 +445,31 @@ export function createPiEventRouter(deps: PiEventRouterDeps): PiEventRouter {
     if (held !== undefined || promoted) emitCounts()
   }
 
+  const refreshOwners = (): void => {
+    getPendingCounts()
+    for (const [manager, entry] of delivered) publish(manager, entry)
+    const active = deps.getActiveManager()
+    const secondary = deps.getSecondaryManager?.()
+    if (active && ownerFor(active)) deliverNext(active)
+    if (secondary && secondary !== active && ownerFor(secondary)) deliverNext(secondary)
+    emitCounts()
+  }
   return {
     attachManager,
     respond,
     flush,
     getPendingCounts,
     listPendingPrompts,
-    handleActiveWorkspaceChanged: emitCounts,
+    handleActiveWorkspaceChanged: () => {
+      getPendingCounts()
+      for (const [manager, entry] of delivered) publish(manager, entry)
+      emitCounts()
+    },
+    refreshOwners,
+    getSecondaryRequest: () => {
+      getPendingCounts()
+      const manager = deps.getSecondaryManager?.()
+      return manager && owners.get(manager) === 'secondary' ? delivered.get(manager)?.event ?? null : null
+    },
   }
 }
