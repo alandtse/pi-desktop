@@ -1,6 +1,7 @@
 import { t } from '../i18n'
 import { isStoppedAnswer } from '../stopped-answer'
 import { splitClaudeCliMarkers } from './claude-cli-markers'
+import { stripLeakedToolSyntax } from './leaked-tool-syntax'
 
 export interface DisplayAttachment {
   kind: 'image'
@@ -160,11 +161,21 @@ export function parseAgentMessage(msg: unknown): DisplayMessage | null {
         }
       })
 
+    // A model that writes its own tool-call wrapper into the text channel leaves
+    // the tag attached to real prose, so the tag goes and the prose stays. The
+    // same pass removes the closing-tag-only messages some of them emit; those
+    // clean to nothing and fall through to the empty-content check below.
     const text = splitClaudeCliMarkers(
-      textParts.join(''),
+      stripLeakedToolSyntax(textParts.join('')),
       typeof m.provider === 'string' ? m.provider : undefined
     )
     const allToolCalls = [...toolCalls, ...text.toolCalls]
+
+    // An assistant turn whose entire text was leaked wrapper scaffolding has
+    // nothing to show. Dropping it here rather than rendering an empty bubble
+    // keeps the transcript honest; a turn that also carries a real tool call is
+    // kept, because the call is the content.
+    if (text.content.trim().length === 0 && allToolCalls.length === 0) return null
 
     return {
       id: String(m.id ?? generateFallbackId()),

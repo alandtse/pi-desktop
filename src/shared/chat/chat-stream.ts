@@ -7,6 +7,7 @@ import type {
 import { t } from '../i18n'
 import { isStoppedAnswer } from '../stopped-answer'
 import { parseAgentMessage, type DisplayMessage } from './message-parsing'
+import { blankLeakedToolSyntax } from './leaked-tool-syntax'
 import { splitClaudeCliMarkers } from './claude-cli-markers'
 import { settleRunningToolCall } from './reattached-tool-calls'
 import {
@@ -110,6 +111,17 @@ export function placeStreamedDelta(current: string, delta: string, offset: numbe
 }
 
 /**
+ * `placeStreamedDelta` for the TEXT stream, where a delta may carry a leaked
+ * tool-call wrapper. Whole-buffer blanking keeps `current.length` identical so
+ * later offsets stay valid, and clears the wrapper the moment its closing `>`
+ * arrives across deltas.
+ */
+function placeStreamedTextDelta(current: string, delta: string, offset: number | undefined): string | null {
+  const placed = placeStreamedDelta(current, delta, offset)
+  return placed === null ? null : blankLeakedToolSyntax(placed)
+}
+
+/**
  * Every function below takes the current state and one Pi event and returns
  * only the fields that change, so a Zustand `set` callback or a plain object
  * merge can apply it. None of them changes the state it is given.
@@ -134,7 +146,10 @@ export function applyMessageUpdate(
     case 'text_delta':
     case 'thinking_delta': {
       const field = STREAMED_DELTA_FIELDS[assistantMessageEvent.type]
-      const placed = placeStreamedDelta(state[field], assistantMessageEvent.delta ?? '', assistantMessageEvent.offset)
+      // Only the TEXT stream can carry a wrapper; thinking is the model's own
+      // reasoning channel and must not be rewritten.
+      const place = field === 'streamingContent' ? placeStreamedTextDelta : placeStreamedDelta
+      const placed = place(state[field], assistantMessageEvent.delta ?? '', assistantMessageEvent.offset)
       if (placed === null) return { patch: {}, missedStart: true }
       return { patch: { [field]: placed }, missedStart: false }
     }

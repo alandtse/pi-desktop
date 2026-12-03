@@ -331,3 +331,116 @@ test('an answer the user stopped is marked once, even when nothing streamed', ()
   emit({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Done' }] } })
   assert.equal(useAppStore.getState().messages[0]?.stopped, undefined)
 })
+
+/**
+ * The live stream must never show a leaked tool-call wrapper.
+ *
+ * This is a REGRESSION test for a bug that shipped: `stripLeakedToolSyntax` was
+ * wired into the saved-record path (`message-parsing.ts`) and the remote path,
+ * but NOT into the local live stream, which is the one path every local turn
+ * takes. The wrapper therefore painted on screen for the whole turn and vanished
+ * the moment the record was committed — so any check that looked at a finished
+ * transcript said "fixed" while the user watched the tags.
+ *
+ * The shape below is copied verbatim from a real transcript on disk (see the
+ * session JSONL that prompted this), including the space before `invoke` and the
+ * absence of it before `calls`: `<|DSML| invoke>` vs `<|DSML| calls>`. A narrow
+ * pattern written for the second form silently misses the first.
+ */
+test('a leaked tool-call wrapper is blanked in the live text stream', async () => {
+  const { blankLeakedToolSyntax } = await import('../../shared/chat/leaked-tool-syntax')
+
+  const leaked = '\n</\uFF5CDSML\uFF5C invoke>\n</\uFF5CDSML\uFF5C calls>'
+  const blanked = blankLeakedToolSyntax(leaked)
+
+  assert.ok(!blanked.includes('DSML'), `wrapper survived: ${JSON.stringify(blanked)}`)
+  // Length MUST be preserved: placeStreamedDelta compares a delta's offset to
+  // current.length, so a shorter buffer starts rejecting real deltas.
+  assert.equal(blanked.length, leaked.length, 'blanking must not change the length')
+})
+
+test('the space-before-invoke form is matched, not just the compact form', async () => {
+  const { blankLeakedToolSyntax } = await import('../../shared/chat/leaked-tool-syntax')
+  // `<|DSML| invoke>` has a space; `<|DSML| calls>` does not. Both are tags.
+  for (const tag of ['<\uFF5CDSML\uFF5C invoke>', '</\uFF5CDSML\uFF5C invoke>', '</\uFF5CDSML\uFF5C calls>']) {
+    assert.ok(!blankLeakedToolSyntax(tag).includes('DSML'), `not matched: ${tag}`)
+  }
+})
+
+test('an attached wrapper keeps the prose that follows it', async () => {
+  const { blankLeakedToolSyntax } = await import('../../shared/chat/leaked-tool-syntax')
+  const attached = '<\uFF5CDSML\uFF5C parameter name="content">Creating one naming function'
+  const blanked = blankLeakedToolSyntax(attached)
+  assert.ok(!blanked.includes('DSML'), 'tag survived')
+  assert.ok(blanked.includes('Creating one naming function'), 'prose was eaten')
+  assert.equal(blanked.length, attached.length, 'length changed')
+})
+
+test('blanking is stable across calls and does not corrupt a later match', async () => {
+  const { hasLeakedToolSyntax, blankLeakedToolSyntax } = await import('../../shared/chat/leaked-tool-syntax')
+  const tag = '</\uFF5CDSML\uFF5C invoke>'
+  blankLeakedToolSyntax(tag)
+  // A shared global regex carries lastIndex; a sanitizer that ran mid-stream must
+  // not leave the checker reporting false on text it should catch.
+  assert.equal(hasLeakedToolSyntax(tag), true)
+  assert.equal(hasLeakedToolSyntax(tag), true)
+})
+
+/**
+ * The store-level regression test: this is the WIRING, not the helper.
+ *
+ * The four helper tests above all pass against the unfixed store — they import
+ * `blankLeakedToolSyntax` and call it directly, which proves the function works
+ * and proves nothing about whether any delta ever reaches it. That is exactly the
+ * mistake that produced the original bug: the sanitizer was correct and unwired.
+ * So this test drives a real `text_delta` through `handlePiEvent` and reads the
+ * store, and it asserts on the DELTA path rather than on a finished message.
+ *
+ * The delta is split mid-tag on purpose — a wrapper arrives as several deltas
+ * because the model emits it token by token, and blanking happens per delta, so
+ * an implementation that only cleaned whole tags would leak here.
+ */
+test('a leaked wrapper never reaches streamingContent through a real delta', () => {
+  const bar = '\uFF5C'
+  // Written out in pieces so no single delta contains a complete tag: this is how
+  // a token stream actually delivers it, and it would defeat a whole-string strip.
+  update({ type: 'text_delta', contentIndex: 0, delta: 'Reading the file.\n</' })
+  update({ type: 'text_delta', contentIndex: 0, delta: `${bar}DSML${bar} invoke>\n</` })
+  update({ type: 'text_delta', contentIndex: 0, delta: `${bar}DSML${bar} calls>` })
+
+  const streamed = useAppStore.getState().streamingContent
+  assert.ok(!streamed.includes('DSML'), `wrapper reached the screen: ${JSON.stringify(streamed)}`)
+  assert.ok(streamed.includes('Reading the file.'), 'real prose was lost')
+})
+
+/**
+ * The negative control for the test above: the SAME deltas with the wrapper
+ * removed must produce a different string, so the first assertion cannot be
+ * satisfied by blanking everything.
+ */
+test('the streaming delta path still renders ordinary text unchanged', () => {
+  update({ type: 'text_delta', contentIndex: 0, delta: 'Reading the file.\n' })
+  update({ type: 'text_delta', contentIndex: 0, delta: 'Done.' })
+
+  assert.equal(useAppStore.getState().streamingContent, 'Reading the file.\nDone.')
+})
+
+/**
+ * Offsets are addresses into the text the MODEL wrote, so the buffer must never
+ * shrink. If a sanitizer shortened it, this delta (offset 5 == end of "Hello")
+ * would still land, but a later delta whose offset exceeded the shortened length
+ * would be dropped and the answer would lose its tail.
+ */
+test('sanitizing the stream does not shrink the buffer and drop later deltas', () => {
+  const bar = '\uFF5C'
+  update({ type: 'text_delta', contentIndex: 0, delta: 'Hello' })
+  const before = useAppStore.getState().streamingContent
+  update({ type: 'text_delta', contentIndex: 0, delta: `<${bar}DSML${bar} invoke>` })
+  const after = useAppStore.getState().streamingContent
+
+  assert.equal(after.length, before.length + `<${bar}DSML${bar} invoke>`.length, 'buffer length changed')
+
+  // The decisive check: a delta addressed at the model's offset must still land.
+  update({ type: 'text_delta', contentIndex: 0, delta: ' world', offset: after.length })
+  assert.ok(useAppStore.getState().streamingContent.endsWith(' world'), 'later delta was dropped')
+})

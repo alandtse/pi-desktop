@@ -22,7 +22,8 @@ import {
   CircleArrowUp,
 } from 'lucide-react'
 import { isImeComposing } from '../utils/ime-composing'
-import { agentEngineLabel } from '../../../shared/agent-engine-label'
+import { packageRestartNeed } from '../utils/package-restart'
+import { agentEngineLabel, DEFAULT_AGENT_ENGINE_LABEL } from '../../../shared/agent-engine-label'
 import { PackageUpdateProgressPanel } from './package-update-progress'
 
 export function PackageBrowser(): React.JSX.Element {
@@ -45,11 +46,20 @@ export function PackageBrowser(): React.JSX.Element {
   const clearPackageNotification = useAppStore((state) => state.clearPackageNotification)
   const restartEngine = useAppStore((state) => state.restartEngine)
   const packageRestarting = useAppStore((state) => state.packageRestarting)
+  const piStatus = useAppStore((state) => state.piStatus)
   // Named in the notification: which engine restarts to load the packages is
   // the one the actions ran against, not necessarily the configured default.
-  const engineLabel = agentEngineLabel(useAppStore((state) => state.piEngine))
+  const piEngine = useAppStore((state) => state.piEngine)
   const installedSkills = useAppStore((state) => state.installedSkills)
   const loadSkills = useAppStore((state) => state.loadSkills)
+
+  const engineLabel = agentEngineLabel(piEngine) ?? DEFAULT_AGENT_ENGINE_LABEL
+  // A package change only lands when Pi next starts, so the banner that reports it
+  // has to be able to act on that — a message telling the user to restart with
+  // nowhere to do it reads as broken. The wording also depends on whether anything
+  // is running: with the engine stopped the next start loads the change by itself,
+  // so the instruction is dropped rather than left to mislead.
+  const restartNeed = packageNotification ? packageRestartNeed({ changed: packageNotification.changed === true, piStatus }) : null
 
   // Memoized so the tab components (below, React.memo'd) don't re-render just
   // because this Set was rebuilt on an unrelated render.
@@ -153,10 +163,7 @@ export function PackageBrowser(): React.JSX.Element {
             : <AlertCircle size={15} className="mt-0.5 shrink-0" />
           }
           <span className="flex-1 text-xs leading-relaxed">{packageNotification.message}</span>
-          {/* The success message tells the user to restart to load the change;
-              this is the button that does it. Only on success: after a failure
-              there is nothing new loaded to pick up. */}
-          {packageNotification.type === 'success' && (
+          {restartNeed === 'restart' && (
             <button
               type="button"
               onClick={() => void restartEngine()}
@@ -172,6 +179,18 @@ export function PackageBrowser(): React.JSX.Element {
                 ? t('packages.restartingAction', { engine: engineLabel })
                 : t('packages.restartAction', { engine: engineLabel })}
             </button>
+          )}
+          {/* Nothing is holding the old code, so state that it loads on its own
+              rather than offering a restart of something that is not running. */}
+          {restartNeed === 'nothingRunning' && (
+            <span className="shrink-0 text-xs text-faint opacity-80">
+              {t('store.messages.loadsOnStart')}
+            </span>
+          )}
+          {restartNeed === 'busy' && (
+            <span className="shrink-0 text-xs text-faint opacity-80">
+              {t('store.messages.restartBusy', { engine: engineLabel })}
+            </span>
           )}
           <button
             type="button"
